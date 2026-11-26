@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,6 +110,102 @@ func TestOpenAPIUsesFullReplacementPUTSchema(t *testing.T) {
 	const subPath = "/api/v1/admin/subordinates/{subordinateID}"
 	if got := requestSchema(pathOp(paths, subPath, "patch")); got != "UpdateSubordinate" {
 		t.Errorf("subordinates PATCH requestBody = %q, want UpdateSubordinate", got)
+	}
+}
+
+// TestOpenAPIV2RenamedPaths locks the embedded v2 spec (openapi-v2.yaml):
+// the paths renamed by the v1→v2 migration resolve, their PUT request bodies
+// follow the full-replacement contract (identity in body where the spec has
+// it), and the document advertises apiVersionV2.
+func TestOpenAPIV2RenamedPaths(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	// Renamed paths must resolve in the v2 spec.
+	renamedPaths := []string{
+		"/api/v2/admin/authorities/{authorityHintID}",
+		"/api/v2/admin/keys/{kid}",
+		"/api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}",
+		"/api/v2/admin/subordinates/metadata-policy/{entityType}",
+		"/api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}",
+	}
+	for _, p := range renamedPaths {
+		if _, ok := paths[p]; !ok {
+			t.Errorf("v2 spec missing path %s", p)
+		}
+	}
+
+	// PUT route → required schema + identity field ("" = no identity in body).
+	putIdentities := map[string]struct {
+		schema   string
+		identity string
+	}{
+		"/api/v2/admin/authorities/{authorityHintID}": {"UpdateAuthorityHint", "entity_id"},
+		// keys/{kid} PUT only sets the key expiry; inline schema, no identity.
+		"/api/v2/admin/keys/{kid}": {"", ""},
+		"/api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}": {"AddTrustMark", ""},
+		"/api/v2/admin/subordinates/metadata-policy/{entityType}":             {"EntityTypedMetadataPolicy", ""},
+		"/api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}": {
+			"EntityTypedMetadataPolicy",
+			"",
+		},
+	}
+	for p, want := range putIdentities {
+		got := requestSchema(pathOp(paths, p, "put"))
+		if got != want.schema {
+			t.Errorf("%s PUT requestBody = %q, want %s", p, got, want.schema)
+			continue
+		}
+		if want.identity == "" {
+			continue
+		}
+		scheme, _ := schemas[want.schema].(map[string]any)
+		required, _ := scheme["required"].([]any)
+		found := false
+		for _, r := range required {
+			if r == want.identity {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s PUT schema %s must require identity field %q", p, want.schema, want.identity)
+		}
+	}
+
+	// The v2 document must advertise the apiVersionV2 constant.
+	info, _ := doc["info"].(map[string]any)
+	if got, _ := info["version"].(string); got != apiVersionV2 {
+		t.Errorf("openapi-v2.yaml info.version = %q, want %q", got, apiVersionV2)
+	}
+
+	// The info contract: features is a map of Feature → FeatureState.
+	stateSchema, _ := schemas["FeatureState"].(map[string]any)
+	stateEnum, _ := stateSchema["enum"].([]any)
+	for _, want := range []any{"supported", "disabled", "unsupported"} {
+		if !slices.Contains(stateEnum, want) {
+			t.Errorf("FeatureState enum must contain %q, got %v", want, stateEnum)
+		}
+	}
+	infoSchema, _ := schemas["Info"].(map[string]any)
+	infoProps, _ := infoSchema["properties"].(map[string]any)
+	featuresSchema, _ := infoProps["features"].(map[string]any)
+	if got := featuresSchema["type"]; got != "object" {
+		t.Errorf("Info.features type = %v, want object", got)
+	}
+	additional, _ := featuresSchema["additionalProperties"].(map[string]any)
+	ref, _ := additional["$ref"].(string)
+	if !strings.HasSuffix(ref, "FeatureState") {
+		t.Errorf("Info.features additionalProperties $ref = %q, want FeatureState", ref)
 	}
 }
 

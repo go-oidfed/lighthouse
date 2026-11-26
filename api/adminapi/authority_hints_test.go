@@ -57,7 +57,7 @@ func setupAuthorityHintsTestApp(t *testing.T, store smodel.AuthorityHintsStore, 
 	if len(applyHook) > 0 {
 		hook = applyHook[0]
 	}
-	registerAuthorityHints(app, store, hook)
+	registerAuthorityHints(app, "/entity-configuration/authority-hints", store, hook)
 	return app
 }
 

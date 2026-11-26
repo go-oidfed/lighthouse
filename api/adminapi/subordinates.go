@@ -31,6 +31,7 @@ var DefaultSubordinateStatus = model.StatusActive
 // data changes and event recording.
 func RegisterSubordinateHandlers(
 	r fiber.Router,
+	paths routePaths,
 	storages model.Backends,
 	fedEntity oidfed.FederationEntity,
 	ctrl LighthouseController,
@@ -38,8 +39,8 @@ func RegisterSubordinateHandlers(
 	// Register general endpoints first (routes without :subordinateID in the path)
 	// These must be registered before subordinate-specific routes to avoid conflicts
 
-	// General metadata policies: /subordinates/metadata-policies/*
-	registerGeneralMetadataPolicies(r, storages.KV)
+	// General metadata policies: {paths.GeneralMetadataPolicies}/*
+	registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV)
 
 	// General metadata policy crit: /subordinates/metadata-policy-crit/*
 	registerSubordinateMetadataPolicyCrit(r, storages.KV)
@@ -62,8 +63,8 @@ func RegisterSubordinateHandlers(
 	// Subordinate-specific metadata: /subordinates/:subordinateID/metadata/*
 	registerSubordinateMetadata(r, storages)
 
-	// Subordinate-specific metadata policies: /subordinates/:subordinateID/metadata-policies/*
-	registerSubordinateMetadataPolicies(r, storages)
+	// Subordinate-specific metadata policies: {paths.SubordinateMetadataPolicies}/*
+	registerSubordinateMetadataPolicies(r, paths.SubordinateMetadataPolicies, storages)
 
 	// Subordinate-specific constraints: /subordinates/:subordinateID/constraints/*
 	registerSubordinateConstraints(r, storages)

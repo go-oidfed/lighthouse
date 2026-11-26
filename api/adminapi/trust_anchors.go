@@ -28,6 +28,9 @@ type LighthouseController interface {
 	// ReloadEndpointsFromDB reloads all federation endpoints from the database
 	// into the in-memory endpoint registry.
 	ReloadEndpointsFromDB() error
+	// CanIssueTrustMarks reports whether the instance itself can issue trust
+	// marks (the trust mark endpoint is enabled).
+	CanIssueTrustMarks() bool
 }
 
 // trustAnchorsHandlers groups handlers for trust anchor endpoints.

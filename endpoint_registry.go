@@ -171,6 +171,14 @@ func (fed *LightHouse) HasEndpoint(t model.FederationEndpointType) bool {
 	return fed.endpointRegistry.lookupByType(t) != nil
 }
 
+// CanIssueTrustMarks reports whether lighthouse itself can issue trust marks:
+// the trust mark endpoint is enabled (registered). This is about the
+// instance's issuance capability, not about externally registered trust mark
+// issuers.
+func (fed *LightHouse) CanIssueTrustMarks() bool {
+	return fed.HasEndpoint(model.EndpointTypeTrustMark)
+}
+
 // EndpointRegistry returns the endpoint registry (for testing/inspection).
 func (fed *LightHouse) EndpointRegistry() *EndpointRegistry {
 	return fed.endpointRegistry
@@ -345,7 +353,7 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 
 	// Skip well-known and admin paths — they have their own routes.
 	if path == oidfedconst.FederationSuffix ||
-		len(path) >= len("/api/v1/admin") && path[:len("/api/v1/admin")] == "/api/v1/admin" {
+		strings.HasPrefix(path, "/api/v1/admin") || strings.HasPrefix(path, "/api/v2/admin") {
 		return ctx.Next()
 	}
 

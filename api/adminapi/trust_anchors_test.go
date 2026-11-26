@@ -26,6 +26,7 @@ func (mockLighthouseController) SubordinateJWKSRefresher() *oidfed.SubordinateJW
 func (mockLighthouseController) SyncTrustAnchor(_ string)     {}
 func (mockLighthouseController) RemoveTrustAnchor(_ string)   {}
 func (mockLighthouseController) ReloadEndpointsFromDB() error { return nil }
+func (mockLighthouseController) CanIssueTrustMarks() bool     { return false }
 
 // setupTrustAnchorApp creates a Fiber app with the trust anchor admin endpoints
 // backed by an in-memory SQLite database.

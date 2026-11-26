@@ -857,8 +857,8 @@ func (h *metadataPolicyCritHandlers) delete(c fiber.Ctx) error {
 }
 
 // registerGeneralMetadataPolicies registers general metadata policy endpoints (no subordinateID).
-func registerGeneralMetadataPolicies(r fiber.Router, kv model.KeyValueStore) {
-	g := r.Group("/subordinates/metadata-policies")
+func registerGeneralMetadataPolicies(r fiber.Router, basePath string, kv model.KeyValueStore) {
+	g := r.Group(basePath)
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(nil))
 
 	store := &generalMetadataPolicyStore{kv: kv}
@@ -884,8 +884,8 @@ func registerGeneralMetadataPolicies(r fiber.Router, kv model.KeyValueStore) {
 }
 
 // registerSubordinateMetadataPolicies registers subordinate-specific metadata policy endpoints.
-func registerSubordinateMetadataPolicies(r fiber.Router, storages model.Backends) {
-	g := r.Group("/subordinates/:subordinateID/metadata-policies")
+func registerSubordinateMetadataPolicies(r fiber.Router, basePath string, storages model.Backends) {
+	g := r.Group(basePath)
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(storages.Subordinates))
 
 	h := &subordinatePolicyHandlers{storages: storages}

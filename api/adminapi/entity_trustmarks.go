@@ -37,10 +37,11 @@ func handleStoreError(c fiber.Ctx, err error, notFoundMsg string) error {
 // The configInvalidator is called after successful mutations to invalidate cached configs.
 func registerEntityTrustMarks(
 	r fiber.Router,
+	basePath string,
 	store model.PublishedTrustMarksStore,
 	configInvalidator TrustMarkConfigInvalidator,
 ) {
-	g := r.Group("/entity-configuration/trust-marks")
+	g := r.Group(basePath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	// Helper to invalidate config cache after successful mutations

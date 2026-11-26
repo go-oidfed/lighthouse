@@ -472,15 +472,16 @@ func initAdminAPI(
 		adminAPIServer = server
 	}
 
-	adminGroup := adminAPIServer.Group("/api/v1/admin")
-
 	if admin.CORS.Enabled && adminAPIServer == server && !serverConf.CORS.Enabled {
-		adminGroup.Use(cors.New(corsConfigFromConf(admin.CORS)))
+		adminAPIServer.Use(
+			[]string{"/api/v1/admin", "/api/v2/admin"},
+			cors.New(corsConfigFromConf(admin.CORS)),
+		)
 		log.Info().Msg("CORS enabled for admin API routes on main server")
 	}
 
 	err := adminapi.Register(
-		adminGroup, entityID, storages,
+		adminAPIServer, entityID, storages,
 		fedEntity,
 		keyManagement,
 		entity,
@@ -647,7 +648,9 @@ func (fed *LightHouse) Start() {
 	}
 	if !conf.TLS.Enabled {
 		log.Info().Int("port", conf.Port).Msg("TLS is disabled starting http server")
-		if err := fed.server.Listen(net.JoinHostPort(conf.IPListen, strconv.Itoa(conf.Port)), fiber.ListenConfig{ListenerNetwork: "tcp"}); err != nil {
+		if err := fed.server.Listen(
+			net.JoinHostPort(conf.IPListen, strconv.Itoa(conf.Port)), fiber.ListenConfig{ListenerNetwork: "tcp"},
+		); err != nil {
 			log.Fatal().Err(err).Send()
 		}
 		return
@@ -659,22 +662,30 @@ func (fed *LightHouse) Start() {
 		httpServer.All(
 			"*", func(ctx fiber.Ctx) error {
 				//goland:noinspection HttpUrlsUsage
-				return ctx.Redirect().Status(fiber.StatusPermanentRedirect).To(strings.Replace(ctx.Request().URI().String(), "http://", "https://", 1))
+				return ctx.Redirect().Status(fiber.StatusPermanentRedirect).To(
+					strings.Replace(
+						ctx.Request().URI().String(), "http://", "https://", 1,
+					),
+				)
 			},
 		)
 		log.Info().Msg("TLS and http redirect enabled, starting redirect server on port 80")
 		go func() {
-			if err := httpServer.Listen(net.JoinHostPort(conf.IPListen, "80"), fiber.ListenConfig{ListenerNetwork: "tcp"}); err != nil {
+			if err := httpServer.Listen(
+				net.JoinHostPort(conf.IPListen, "80"), fiber.ListenConfig{ListenerNetwork: "tcp"},
+			); err != nil {
 				log.Fatal().Err(err).Send()
 			}
 		}()
 	}
 	time.Sleep(time.Millisecond) // This is just for a more pretty output with the tls header printed after the http one
 	log.Info().Msg("TLS enabled, starting https server on port 443")
-	if err := fed.server.Listen(net.JoinHostPort(conf.IPListen, "443"), fiber.ListenConfig{
-		CertFile:    conf.TLS.Cert,
-		CertKeyFile: conf.TLS.Key,
-	}); err != nil {
+	if err := fed.server.Listen(
+		net.JoinHostPort(conf.IPListen, "443"), fiber.ListenConfig{
+			CertFile:    conf.TLS.Cert,
+			CertKeyFile: conf.TLS.Key,
+		},
+	); err != nil {
 		log.Fatal().Err(err).Send()
 	}
 }

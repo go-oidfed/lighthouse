@@ -420,6 +420,7 @@ func (h *kmsHandlers) buildKMSInfo() (*kmsInfo, error) {
 // registerKeys wires routes for managing public keys and KMS-related endpoints.
 func registerKeys(
 	r fiber.Router, keyManagement KeyManagement, kvStorage smodel.KeyValueStore, storages smodel.Backends,
+	keysPath string,
 ) {
 	jwksH := &jwksHandlers{keyManagement: keyManagement}
 	pkH := &publicKeyHandlers{
@@ -436,7 +437,7 @@ func registerKeys(
 	r.Get("/entity-configuration/jwks", jwksH.getJWKS)
 
 	// Public keys collection
-	g := r.Group("/entity-configuration/keys")
+	g := r.Group(keysPath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	g.Get("/", pkH.list)

@@ -65,7 +65,7 @@ func setupEntityTrustMarksTestApp(
 	configInvalidator TrustMarkConfigInvalidator,
 ) *fiber.App {
 	app := fiber.New()
-	registerEntityTrustMarks(app, store, configInvalidator)
+	registerEntityTrustMarks(app, "/entity-configuration/trust-marks", store, configInvalidator)
 	return app
 }
 

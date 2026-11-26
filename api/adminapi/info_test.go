@@ -1,0 +1,143 @@
+package adminapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"gopkg.in/yaml.v3"
+)
+
+// setupV1V2App mounts both the v1 and v2 admin APIs on one fiber app sharing
+// the same storages, mirroring the production dual mount in lighthouse.go
+// (Register mounts both versions on the passed router).
+func setupV1V2App(t *testing.T) *fiber.App {
+	return setupV1V2AppWithController(t, mockLighthouseController{})
+}
+
+func setupV1V2AppWithController(t *testing.T, ctrl LighthouseController) *fiber.App {
+	t.Helper()
+	store := newSubordinateTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	km := KeyManagement{
+		APIManagedPKs: store.DBPublicKeyStorage("api-managed"),
+	}
+	if err := km.APIManagedPKs.Load(); err != nil {
+		t.Fatalf("Failed to create public key table: %v", err)
+	}
+	app := fiber.New()
+	if err := Register(app, "", backends, nil, km, ctrl, &Options{}); err != nil {
+		t.Fatalf("failed to register admin API: %v", err)
+	}
+	return app
+}
+
+// canIssueCtrl is a LighthouseController that reports whether the trust mark
+// endpoint is enabled.
+type canIssueCtrl struct {
+	mockLighthouseController
+	issue bool
+}
+
+func (c canIssueCtrl) CanIssueTrustMarks() bool { return c.issue }
+
+// TestV2InfoReportsCapabilities verifies GET /api/v2/admin/info reports the
+// v2 contract version, the software version, and the iteration-1 feature set:
+// implemented and always-available features listed, unimplemented or
+// unconfigured ones absent.
+func TestV2InfoReportsCapabilities(t *testing.T) {
+	app := setupV1V2App(t)
+
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/info", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var info infoResponse
+	if err := json.Unmarshal(body, &info); err != nil {
+		t.Fatalf("failed to parse /info response: %v (body: %s)", err, fmtBody(body))
+	}
+	if info.APIVersion != apiVersionV2 {
+		t.Errorf("api_version = %q, want %q", info.APIVersion, apiVersionV2)
+	}
+	if info.SoftwareVersion == "" {
+		t.Error("software_version must not be empty")
+	}
+	for _, want := range []string{"authority_hints", "keys", "kms"} {
+		if got := info.Features[want]; got != string(FeatureStateSupported) {
+			t.Errorf("features[%q] = %q, want %q", want, got, string(FeatureStateSupported))
+		}
+	}
+	// Iteration-1: not implemented on v2 → absent from the map (a client MUST
+	// treat an absent feature as unsupported).
+	for _, absent := range []string{
+		"conditional_status", "audit_log", "entity_configuration", "subordinate_config",
+		"subordinate_status", "enroll_check", "trust_mark_instances", "users",
+	} {
+		if _, ok := info.Features[absent]; ok {
+			t.Errorf("features must not contain %q (unsupported in iteration 1), got %v", absent, info.Features)
+		}
+	}
+	// Implemented but not enabled for this instance → disabled. The mock has
+	// no key management system and no trust mark endpoint.
+	for _, dis := range []string{"kms_rotation", "trust_mark_issuance", "trust_mark_subjects"} {
+		if got := info.Features[dis]; got != string(FeatureStateDisabled) {
+			t.Errorf("features[%q] = %q, want %q", dis, got, string(FeatureStateDisabled))
+		}
+	}
+}
+
+// TestV2InfoTrustMarkIssuanceRequiresEnabledEndpoint verifies the issuance
+// features report the instance's own capability — the trust mark endpoint is
+// enabled — and are independent of any registered trust mark issuers.
+func TestV2InfoTrustMarkIssuanceRequiresEnabledEndpoint(t *testing.T) {
+	const withIssuance = true
+	app := setupV1V2AppWithController(t, canIssueCtrl{issue: withIssuance})
+
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/info", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var info infoResponse
+	if err := json.Unmarshal(body, &info); err != nil {
+		t.Fatalf("failed to parse /info response: %v (body: %s)", err, fmtBody(body))
+	}
+	for _, want := range []string{"trust_mark_issuance", "trust_mark_subjects"} {
+		if got := info.Features[want]; got != string(FeatureStateSupported) {
+			t.Errorf("features[%q] = %q, want %q when the trust mark endpoint is enabled", want, got, string(FeatureStateSupported))
+		}
+	}
+}
+
+// TestV2RenamedPathsServe verifies the v2 mount serves the renamed routes and
+// the v2 spec, while the v1 mount keeps serving its own paths in the same app.
+func TestV2RenamedPathsServe(t *testing.T) {
+	app := setupV1V2App(t)
+
+	// Renamed authority hints list route returns the v1 shape.
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/authorities", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	if got := strings.TrimSpace(string(body)); got != "[]" {
+		t.Errorf("GET /api/v2/admin/authorities = %q, want []", got)
+	}
+
+	// The v2 mount serves the v2 spec at /openapi.yaml.
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/openapi.yaml", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var doc map[string]any
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("failed to parse served v2 openapi.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	if _, ok := paths["/api/v2/admin/authorities"]; !ok {
+		t.Error("served v2 spec must contain /api/v2/admin/authorities")
+	}
+
+	// v1 stays on its own paths in the same app.
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/authority-hints", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	if got := strings.TrimSpace(string(body)); got != "[]" {
+		t.Errorf("GET /api/v1/admin/entity-configuration/authority-hints = %q, want []", got)
+	}
+}

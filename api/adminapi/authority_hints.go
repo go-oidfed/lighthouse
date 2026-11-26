@@ -15,8 +15,8 @@ import (
 // update, delete) so that outbound JWKS-sync hooks can be re-attached at
 // runtime; a non-nil error is logged but does not fail the already-persisted
 // request.
-func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, applyHook func() error) {
-	g := r.Group("/entity-configuration/authority-hints")
+func registerAuthorityHints(r fiber.Router, basePath string, store model.AuthorityHintsStore, applyHook func() error) {
+	g := r.Group(basePath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	// validate checks an AddAuthorityHint body. entity_id is a required

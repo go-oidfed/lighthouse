@@ -36,7 +36,7 @@ func setupSubordinateMetadataPoliciesApp(t *testing.T) (*fiber.App, model.Backen
 	}
 
 	app := fiber.New()
-	registerSubordinateMetadataPolicies(app, backends)
+	registerSubordinateMetadataPolicies(app, "/subordinates/:subordinateID/metadata-policies", backends)
 	return app, backends
 }
 
@@ -1474,7 +1474,7 @@ func setupGeneralMetadataPoliciesApp(t *testing.T) (*fiber.App, model.Backends) 
 	}
 
 	app := fiber.New()
-	registerGeneralMetadataPolicies(app, backends.KV)
+	registerGeneralMetadataPolicies(app, "/subordinates/metadata-policies", backends.KV)
 	return app, backends
 }
 

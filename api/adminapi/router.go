@@ -15,8 +15,43 @@ import (
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
-//go:embed swagger.html swagger-users.html openapi.yaml openapi-users.yaml
+//go:embed swagger.html swagger-users.html openapi.yaml openapi-v2.yaml openapi-users.yaml
 var assets embed.FS
+
+// routePaths carries the group-relative base paths that differ between the
+// v1 and v2 admin API versions. The remaining registration functions mount
+// group-relative literals identical in both versions.
+type routePaths struct {
+	AuthorityHints              string
+	Keys                        string
+	ECTrustMarks                string
+	GeneralMetadataPolicies     string
+	SubordinateMetadataPolicies string
+}
+
+// v1Paths returns the route paths of the v1 admin API.
+func v1Paths() routePaths {
+	return routePaths{
+		AuthorityHints:              "/entity-configuration/authority-hints",
+		Keys:                        "/entity-configuration/keys",
+		ECTrustMarks:                "/entity-configuration/trust-marks",
+		GeneralMetadataPolicies:     "/subordinates/metadata-policies",
+		SubordinateMetadataPolicies: "/subordinates/:subordinateID/metadata-policies",
+	}
+}
+
+// v2Paths returns the route paths of the v2 admin API. The subordinate
+// variant keeps the :subordinateID segment: it is the fiber group base inside
+// subordinates_metadata_policies.go.
+func v2Paths() routePaths {
+	return routePaths{
+		AuthorityHints:              "/authorities",
+		Keys:                        "/keys",
+		ECTrustMarks:                "/entity-configuration/config/trust-marks",
+		GeneralMetadataPolicies:     "/subordinates/metadata-policy",
+		SubordinateMetadataPolicies: "/subordinates/:subordinateID/metadata-policy",
+	}
+}
 
 // Options controls optional features of the admin API registration.
 type Options struct {
@@ -58,19 +93,160 @@ func (o *Options) jwksUpdateHookApplier() func() error {
 	return o.JWKSUpdateHookApplier
 }
 
-// Register mounts all admin API routes under the provided group.
+// Register mounts all admin API routes under the provided admin router.
 func Register(
 	r fiber.Router, serverURL string, storages model.Backends, fedEntity oidfed.FederationEntity,
 	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
+) error {
+	v1 := r.Group("/api/v1/admin")
+	v2 := r.Group("/api/v2/admin")
+	if err := RegisterV1(v1, serverURL, storages, fedEntity, keyManagement, ctrl, opts); err != nil {
+		return err
+	}
+	return RegisterV2(v2, serverURL, storages, fedEntity, keyManagement, ctrl, opts)
+}
+
+// RegisterV1 mounts the v1 admin API routes under the provided group.
+func RegisterV1(
+	r fiber.Router, serverURL string, storages model.Backends, fedEntity oidfed.FederationEntity,
+	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
+) error {
+	return registerAPI(r, v1Paths(), "openapi.yaml", serverURL, storages, fedEntity, keyManagement, ctrl, opts, true)
+}
+
+// RegisterV2 mounts the v2 admin API routes under the provided group. The v2
+// spec has no users or stats paths (users gets its own v2 spec in a later
+// iteration), so those are not mounted here, but authentication and actor
+// extraction still apply.
+func RegisterV2(
+	r fiber.Router, serverURL string, storages model.Backends, fedEntity oidfed.FederationEntity,
+	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
+) error {
+	if err := registerAPI(
+		r, v2Paths(), "openapi-v2.yaml", serverURL, storages, fedEntity, keyManagement, ctrl, opts, false,
+	); err != nil {
+		return err
+	}
+	registerInfo(r, keyManagement, ctrl)
+	return nil
+}
+
+// registerAPI mounts the admin API routes shared by both API versions under
+// the provided group. specYAMLFile names the embedded OpenAPI document served
+// at /openapi.yaml (and /openapi.json, /docs); paths carries the version's
+// renamed group bases. mountLegacyOnly controls the v1-only surfaces: the
+// users docs and the users/stats routes.
+func registerAPI(
+	r fiber.Router, paths routePaths, specYAMLFile, serverURL string,
+	storages model.Backends, fedEntity oidfed.FederationEntity,
+	keyManagement KeyManagement, ctrl LighthouseController, opts *Options, mountLegacyOnly bool,
 ) error {
 	// If an admin port is provided in options, adapt the serverURL to include/override the port
 	if opts != nil && opts.Port > 0 {
 		serverURL = adaptServerURLPort(serverURL, opts.Port)
 	}
 
-	openapiRaw, err := assets.ReadFile("openapi.yaml")
+	if err := serveSpecAssets(r, specYAMLFile, serverURL); err != nil {
+		return err
+	}
+
+	// Serve users OpenAPI under dedicated paths (v1 only)
+	if mountLegacyOnly {
+		r.Get(
+			"/openapi-users.yaml", func(c fiber.Ctx) error {
+				data, err := assets.ReadFile("openapi-users.yaml")
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
+				}
+				c.Set(fiber.HeaderContentType, "application/yaml")
+				return c.Send(data)
+			},
+		)
+
+		// Serve users OpenAPI spec as JSON
+		r.Get(
+			"/openapi-users.json", func(c fiber.Ctx) error {
+				data, err := assets.ReadFile("openapi-users.yaml")
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
+				}
+				jsonData, err := yamlToJSON(data)
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
+				}
+				c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+				return c.Send(jsonData)
+			},
+		)
+
+		// Users docs page
+		r.Get(
+			"/docs/users", func(c fiber.Ctx) error {
+				html, err := assets.ReadFile("swagger-users.html")
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
+				}
+				c.Set(fiber.HeaderContentType, fiber.MIMETextHTML)
+				return c.Send(html)
+			},
+		)
+	}
+	// Optional authentication middleware for all admin routes
+	r.Use(authMiddleware(storages.Users))
+
+	// Actor extraction middleware (must come after auth middleware)
+	var actorCfg ActorConfig
+	if opts != nil {
+		actorCfg = opts.Actor
+	}
+	r.Use(actorMiddleware(actorCfg))
+
+	// Entity Configuration
+	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
+	// Authority Hints
+	registerAuthorityHints(r, paths.AuthorityHints, storages.AuthorityHints, opts.jwksUpdateHookApplier())
+	// Keys (with transaction support for key rotation)
+	registerKeys(r, keyManagement, storages.KV, storages, paths.Keys)
+	// Entity Configuration Trust Marks
+	var trustMarkInvalidator TrustMarkConfigInvalidator
+	if opts != nil {
+		trustMarkInvalidator = opts.TrustMarkConfigInvalidator
+	}
+	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator)
+	// Subordinates - all handlers registered via single entry point (with transaction support)
+	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl)
+	// Trust Mark Types and Issuance (with transaction support)
+	registerTrustMarkTypes(r, storages)
+	// Global Owners and Issuers
+	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes)
+	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes)
+	registerTrustMarkIssuance(r, storages.TrustMarkSpecs, opts.trustMarkCacheInvalidator())
+	// Trust Anchors (TA repository management)
+	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
+	// Federation Endpoints (dynamic endpoint management)
+	registerFederationEndpoints(r, storages.FederationEndpoints, ctrl)
+	// Users management and stats routes exist only in v1 (the v2 spec has no
+	// /users or /stats paths; users gets its own v2 spec in a later iteration).
+	if mountLegacyOnly {
+		if opts == nil || opts.UsersEnabled {
+			registerUsers(r, storages.Users)
+		}
+		// Stats API (if stats storage is available)
+		if storages.Stats != nil {
+			statsAPI := NewStatsAPI(storages.Stats)
+			statsAPI.RegisterRoutes(r.Group("/stats"))
+		}
+	}
+	return nil
+}
+
+// serveSpecAssets serves an embedded OpenAPI document at the version's
+// /openapi.yaml, its JSON conversion at /openapi.json, and the Swagger UI at
+// /docs.
+func serveSpecAssets(r fiber.Router, yamlFile, serverURL string) error {
+	openapiRaw, err := assets.ReadFile(yamlFile)
 	if err != nil {
-		return errors.Wrap(err, "adminapi: failed to read openapi.yaml")
+		return errors.Wrap(err, "adminapi: failed to read "+yamlFile)
 	}
 	// Update servers section to point to this instance
 	openapiData := updateOpenAPIServers(openapiRaw, serverURL)
@@ -90,7 +266,7 @@ func Register(
 	// Serve OpenAPI spec as JSON (for client-side manipulation)
 	openapiJSON, err := yamlToJSON(openapiData)
 	if err != nil {
-		return errors.Wrap(err, "adminapi: failed to convert openapi.yaml to JSON")
+		return errors.Wrap(err, "adminapi: failed to convert "+yamlFile+" to JSON")
 	}
 	r.Get(
 		"/openapi.json", func(c fiber.Ctx) error {
@@ -105,89 +281,6 @@ func Register(
 			return c.Send(swaggerHTML)
 		},
 	)
-
-	// Serve users OpenAPI under a dedicated path
-	r.Get(
-		"/openapi-users.yaml", func(c fiber.Ctx) error {
-			data, err := assets.ReadFile("openapi-users.yaml")
-			if err != nil {
-				return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
-			}
-			c.Set(fiber.HeaderContentType, "application/yaml")
-			return c.Send(data)
-		},
-	)
-
-	// Serve users OpenAPI spec as JSON
-	r.Get(
-		"/openapi-users.json", func(c fiber.Ctx) error {
-			data, err := assets.ReadFile("openapi-users.yaml")
-			if err != nil {
-				return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
-			}
-			jsonData, err := yamlToJSON(data)
-			if err != nil {
-				return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
-			}
-			c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
-			return c.Send(jsonData)
-		},
-	)
-
-	// Users docs page
-	r.Get(
-		"/docs/users", func(c fiber.Ctx) error {
-			html, err := assets.ReadFile("swagger-users.html")
-			if err != nil {
-				return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
-			}
-			c.Set(fiber.HeaderContentType, fiber.MIMETextHTML)
-			return c.Send(html)
-		},
-	)
-	// Optional authentication middleware for all admin routes
-	r.Use(authMiddleware(storages.Users))
-
-	// Actor extraction middleware (must come after auth middleware)
-	var actorCfg ActorConfig
-	if opts != nil {
-		actorCfg = opts.Actor
-	}
-	r.Use(actorMiddleware(actorCfg))
-
-	// Entity Configuration
-	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
-	// Authority Hints
-	registerAuthorityHints(r, storages.AuthorityHints, opts.jwksUpdateHookApplier())
-	// Keys (with transaction support for key rotation)
-	registerKeys(r, keyManagement, storages.KV, storages)
-	// Entity Configuration Trust Marks
-	var trustMarkInvalidator TrustMarkConfigInvalidator
-	if opts != nil {
-		trustMarkInvalidator = opts.TrustMarkConfigInvalidator
-	}
-	registerEntityTrustMarks(r, storages.PublishedTrustMarks, trustMarkInvalidator)
-	// Subordinates - all handlers registered via single entry point (with transaction support)
-	RegisterSubordinateHandlers(r, storages, fedEntity, ctrl)
-	// Trust Mark Types and Issuance (with transaction support)
-	registerTrustMarkTypes(r, storages)
-	// Global Owners and Issuers
-	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes)
-	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes)
-	registerTrustMarkIssuance(r, storages.TrustMarkSpecs, opts.trustMarkCacheInvalidator())
-	// Trust Anchors (TA repository management)
-	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
-	// Federation Endpoints (dynamic endpoint management)
-	registerFederationEndpoints(r, storages.FederationEndpoints, ctrl)
-	// Users management
-	if opts == nil || opts.UsersEnabled {
-		registerUsers(r, storages.Users)
-	}
-	// Stats API (if stats storage is available)
-	if storages.Stats != nil {
-		statsAPI := NewStatsAPI(storages.Stats)
-		statsAPI.RegisterRoutes(r.Group("/stats"))
-	}
 	return nil
 }
 
