@@ -386,6 +386,23 @@ func (s *TrustMarkTypesStorage) Update(ident string, req model.AddTrustMarkType)
 	return item, nil
 }
 
+// Patch partially updates a TrustMarkType (merge-patch). It persists the
+// scalar fields in req; relations (owner, issuers) are managed by the handler
+// via UpdateOwner/CreateOwner and SetIssuers as in the PUT path.
+func (s *TrustMarkTypesStorage) Patch(ident string, req model.PatchTrustMarkType) (*model.TrustMarkType, error) {
+	item, err := s.findTypeByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if req.Description != nil {
+		item.Description = *req.Description
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		return nil, errors.Wrap(err, "trust_mark_types: patch failed")
+	}
+	return item, nil
+}
+
 func (s *TrustMarkTypesStorage) Delete(ident string) error {
 	item, err := s.findTypeByIdent(ident)
 	if err != nil {

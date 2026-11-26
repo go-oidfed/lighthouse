@@ -33,6 +33,14 @@ type AddTrustAnchor struct {
 	KeyPollInterval  int64  `json:"key_poll_interval"`
 }
 
+// PatchTrustAnchor is the merge-patch (RFC 7386) payload for a TrustAnchor.
+// Identity (entity_id) cannot be changed via PATCH.
+type PatchTrustAnchor struct {
+	JWKS             *JWKS  `json:"jwks,omitempty"`
+	EnableJWKSUpdate *bool  `json:"enable_jwks_update,omitempty"`
+	KeyPollInterval  *int64 `json:"key_poll_interval,omitempty"`
+}
+
 // TrustAnchorStore is the storage interface for trust anchors
 type TrustAnchorStore interface {
 	List() ([]TrustAnchor, error)
@@ -41,6 +49,8 @@ type TrustAnchorStore interface {
 	Create(req AddTrustAnchor) (*TrustAnchor, error)
 	// Update updates a trust anchor resolved by numeric ID or entity_id.
 	Update(ident string, req AddTrustAnchor) (*TrustAnchor, error)
+	// Patch partially updates a trust anchor (only fields provided, RFC 7386 merge-patch).
+	Patch(ident string, req PatchTrustAnchor) (*TrustAnchor, error)
 	// Delete deletes a trust anchor resolved by numeric ID or entity_id.
 	Delete(ident string) error
 	// GetJWKS returns the stored JWKS for an entity, or nil if none stored.

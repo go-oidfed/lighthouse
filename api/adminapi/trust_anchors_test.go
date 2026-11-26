@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,4 +190,63 @@ func TestOpenAPIAuthTrustAnchors(t *testing.T) {
 	if _, ok := paths["/api/v1/admin/trust-anchors/{entityID}"]; ok {
 		t.Errorf("trust-anchors path should not use {entityID}")
 	}
+}
+
+// TestTrustAnchorPatch verifies PATCH partially updates a trust anchor
+// (merge-patch): only provided fields change, and it resolves by numeric ID.
+func TestTrustAnchorPatch(t *testing.T) {
+	t.Parallel()
+	app, _ := setupTrustAnchorApp(t)
+
+	// Seed via the API.
+	body := `{"entity_id":"https://ta-patch.example.org","enable_jwks_update":true,"key_poll_interval":600}`
+	req := httptest.NewRequest("POST", "/api/v1/admin/trust-anchors", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusCreated)
+	var seeded model.TrustAnchor
+	if err := json.Unmarshal(respBody, &seeded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	id := strconv.FormatUint(uint64(seeded.ID), 10)
+
+	// PATCH only key_poll_interval.
+	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+id, strings.NewReader(`{"key_poll_interval":300}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	var got model.TrustAnchor
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.KeyPollInterval != 300 {
+		t.Errorf("key_poll_interval = %d, want 300", got.KeyPollInterval)
+	}
+	if !got.EnableJWKSUpdate {
+		t.Error("enable_jwks_update must stay true (untouched by patch)")
+	}
+	if got.EntityID != "https://ta-patch.example.org" {
+		t.Errorf("entity_id must be unchanged, got %q", got.EntityID)
+	}
+
+	// PATCH enable_jwks_update=false.
+	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+id, strings.NewReader(`{"enable_jwks_update":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.EnableJWKSUpdate {
+		t.Error("enable_jwks_update = true, want false")
+	}
+	if got.KeyPollInterval != 300 {
+		t.Errorf("key_poll_interval must stay 300 (untouched), got %d", got.KeyPollInterval)
+	}
+
+	// PATCH on a missing TA → 404.
+	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/999999", strings.NewReader(`{"key_poll_interval":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	assertStatus(t, resp, respBody, http.StatusNotFound)
 }

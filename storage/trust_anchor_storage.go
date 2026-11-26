@@ -135,6 +135,30 @@ func (s *TrustAnchorStorage) Update(ident string, req model.AddTrustAnchor) (*mo
 	return s.findByIdent(ident)
 }
 
+// Patch partially updates a trust anchor (merge-patch): only fields that are
+// provided are changed. Identity (entity_id) cannot be changed via PATCH.
+func (s *TrustAnchorStorage) Patch(ident string, p model.PatchTrustAnchor) (*model.TrustAnchor, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if p.EnableJWKSUpdate != nil {
+		item.EnableJWKSUpdate = *p.EnableJWKSUpdate
+	}
+	if p.KeyPollInterval != nil {
+		item.KeyPollInterval = *p.KeyPollInterval
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		return nil, errors.Wrap(err, "trust_anchors: patch failed")
+	}
+	if p.JWKS != nil {
+		if err := s.replaceJWKS(item, p.JWKS); err != nil {
+			return nil, err
+		}
+	}
+	return s.findByIdent(ident)
+}
+
 // replaceJWKS deletes the old JWKS row (if any) and links a new one.
 func (s *TrustAnchorStorage) replaceJWKS(ta *model.TrustAnchor, jwks *model.JWKS) error {
 	return s.db.Transaction(

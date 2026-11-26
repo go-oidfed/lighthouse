@@ -78,6 +78,14 @@ type AddTrustMarkType struct {
 	TrustMarkIssuers []AddTrustMarkIssuer `json:"trust_mark_issuers,omitempty"`
 }
 
+// PatchTrustMarkType is the merge-patch (RFC 7386) payload for a TrustMarkType.
+// Identity (trust_mark_type) cannot be changed via PATCH.
+type PatchTrustMarkType struct {
+	Description      *string               `json:"description,omitempty"`
+	TrustMarkIssuers *[]AddTrustMarkIssuer `json:"trust_mark_issuers,omitempty"`
+	TrustMarkOwner   *AddTrustMarkOwner    `json:"trust_mark_owner,omitempty"`
+}
+
 // TrustMarkTypesStore abstracts CRUD and relations for TrustMarkType, its owner, and issuers.
 type TrustMarkTypesStore interface {
 	// Types
@@ -85,6 +93,7 @@ type TrustMarkTypesStore interface {
 	Create(req AddTrustMarkType) (*TrustMarkType, error)
 	Get(ident string) (*TrustMarkType, error)
 	Update(ident string, req AddTrustMarkType) (*TrustMarkType, error)
+	Patch(ident string, req PatchTrustMarkType) (*TrustMarkType, error)
 	Delete(ident string) error
 	// Aggregates
 	OwnersByType() (oidfed.TrustMarkOwners, error)

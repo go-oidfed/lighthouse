@@ -1088,3 +1088,32 @@ func TestTrustMarkOwnerHandlers_Delete(t *testing.T) {
 		assertErrorResponse(t, resp, body, http.StatusInternalServerError, "server_error")
 	})
 }
+
+// TestTrustMarkTypesHandlers_Patch verifies PATCH partially updates a trust
+// mark type (merge-patch) against the real storage.
+func TestTrustMarkTypesHandlers_Patch(t *testing.T) {
+	t.Parallel()
+	store := newTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+	if _, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "patch-type", Description: "orig"}); err != nil {
+		t.Fatalf("seed type: %v", err)
+	}
+	app := setupTrustMarkTypesApp(t, typesStore)
+
+	req := httptest.NewRequest("PATCH", "/trust-marks/types/patch-type", strings.NewReader(`{"description":"updated"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if !strings.Contains(string(respBody), `"description":"updated"`) {
+		t.Errorf("response must carry the patched description, got %s", respBody)
+	}
+	if strings.Contains(string(respBody), `"trust_mark_type":"patch-type"`) == false {
+		t.Errorf("identity must stay patch-type, got %s", respBody)
+	}
+
+	// PATCH on missing type → 404.
+	req = httptest.NewRequest("PATCH", "/trust-marks/types/nope", strings.NewReader(`{"description":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	assertStatus(t, resp, respBody, http.StatusNotFound)
+}

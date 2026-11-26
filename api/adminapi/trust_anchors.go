@@ -104,6 +104,23 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 	return c.JSON(item)
 }
 
+func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
+	var req model.PatchTrustAnchor
+	if err := c.Bind().Body(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	item, err := h.store.Patch(c.Params("id"), req)
+	if err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	h.syncRepo(item.EntityID)
+	h.syncRefresher(item.EntityID)
+	return c.JSON(item)
+}
+
 func (h *trustAnchorsHandlers) delete(c fiber.Ctx) error {
 	id := c.Params("id")
 	// Stop refresher polling for this TA before deleting.
@@ -174,5 +191,6 @@ func registerTrustAnchors(r fiber.Router, store model.TrustAnchorStore, ctrl Lig
 	g.Post("/", h.create)
 	g.Get("/:id", h.get)
 	g.Put("/:id", h.update)
+	g.Patch("/:id", h.patch)
 	g.Delete("/:id", h.delete)
 }

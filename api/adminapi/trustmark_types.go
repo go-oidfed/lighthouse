@@ -121,6 +121,56 @@ func (h *trustMarkTypesHandlers) delete(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// patch partially updates a trust mark type (merge-patch): only the provided
+// fields change. Identity cannot be changed via PATCH. Relations (owner,
+// issuers) are managed in the same transaction as the PUT path.
+func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	var p model.PatchTrustMarkType
+	if err := c.Bind().Body(&p); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+
+	// Apply relation updates (owner, issuers) in a transaction, as PUT does.
+	// Update is deliberately not called: PATCH must not rename the type.
+	var item *model.TrustMarkType
+	err := h.storages.InTransaction(
+		func(tx *model.Backends) error {
+			txStore := tx.TrustMarkTypes
+			if p.TrustMarkOwner != nil {
+				if err := h.updateOwnerInTx(txStore, trustMarkTypeID, model.AddTrustMarkType{TrustMarkOwner: p.TrustMarkOwner}); err != nil {
+					return err
+				}
+			}
+			if p.TrustMarkIssuers != nil && len(*p.TrustMarkIssuers) > 0 {
+				if _, err := txStore.SetIssuers(trustMarkTypeID, *p.TrustMarkIssuers); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return h.handleTxError(c, err)
+	}
+
+	// Persist the scalar description separately.
+	if p.Description != nil {
+		if item, err = h.store().Patch(trustMarkTypeID, p); err != nil {
+			if _, ok := errors.AsType[model.NotFoundError](err); ok {
+				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+		}
+	} else {
+		var e error
+		if item, e = h.store().Get(trustMarkTypeID); e != nil {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
+		}
+	}
+	return c.JSON(item)
+}
+
 func (*trustMarkTypesHandlers) handleTxError(c fiber.Ctx, err error) error {
 	if _, ok := errors.AsType[model.NotFoundError](err); ok {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound(err.Error()))
@@ -317,6 +367,7 @@ func registerTrustMarkTypes(r fiber.Router, storages model.Backends) {
 	withCacheWipe.Post("/", typesH.create)
 	g.Get("/:trustMarkTypeID", typesH.get)
 	withCacheWipe.Put("/:trustMarkTypeID", typesH.update)
+	withCacheWipe.Patch("/:trustMarkTypeID", typesH.patch)
 	withCacheWipe.Delete("/:trustMarkTypeID", typesH.delete)
 
 	// Issuers
