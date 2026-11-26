@@ -112,6 +112,12 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 	"trust_mark_owners":                       supportedState,
 	"eligibility_check":                       supportedState,
 
+	// Status-changing routes accept expected_status (compare-and-swap; a
+	// mismatch answers 409 and changes nothing) and PUT /status is
+	// implemented.
+	"conditional_status": supportedState,
+	"subordinate_status": supportedState,
+
 	// kms_rotation requires a key management system driving rotation;
 	// without one the routes are implemented but not enabled.
 	"kms_rotation": func(d infoFeatureDeps) FeatureState {

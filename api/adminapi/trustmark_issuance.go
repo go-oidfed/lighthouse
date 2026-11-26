@@ -138,6 +138,9 @@ func (*trustMarkSpecHandlers) handleError(c fiber.Ctx, err error) error {
 	if alreadyExists, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(alreadyExists)))
 	}
+	if conflict, ok := errors.AsType[model.StatusConflictError](err); ok {
+		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(conflict)))
+	}
 	return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 }
 
@@ -357,6 +360,9 @@ func (*trustMarkSubjectHandlers) handleError(c fiber.Ctx, err error) error {
 	}
 	if alreadyExists, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(alreadyExists)))
+	}
+	if conflict, ok := errors.AsType[model.StatusConflictError](err); ok {
+		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(conflict)))
 	}
 	return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 }

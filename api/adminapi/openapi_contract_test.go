@@ -207,6 +207,29 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 	if !strings.HasSuffix(ref, "FeatureState") {
 		t.Errorf("Info.features additionalProperties $ref = %q, want FeatureState", ref)
 	}
+
+	// Status CAS contract: SubordinateStatusChange requires status and carries
+	// expected_status; the subordinate status PUT body uses it.
+	statusChange, _ := schemas["SubordinateStatusChange"].(map[string]any)
+	if required, _ := statusChange["required"].([]any); !slices.Contains(required, "status") {
+		t.Errorf("SubordinateStatusChange must require status")
+	}
+	if props, _ := statusChange["properties"].(map[string]any); props["expected_status"] == nil {
+		t.Error("SubordinateStatusChange must have expected_status")
+	}
+	if got := requestSchema(pathOp(paths, "/api/admin/v2/subordinates/{subordinateID}/status", "put")); got != "SubordinateStatusChange" {
+		t.Errorf("/subordinates/{id}/status PUT requestBody = %q, want SubordinateStatusChange", got)
+	}
+
+	// Subject writes support expected_status (compare-and-swap).
+	updateSubject, _ := schemas["UpdateTrustMarkSubject"].(map[string]any)
+	if props, _ := updateSubject["properties"].(map[string]any); props["expected_status"] == nil {
+		t.Error("UpdateTrustMarkSubject must have expected_status")
+	}
+	patchSubject, _ := schemas["PatchTrustMarkSubject"].(map[string]any)
+	if props, _ := patchSubject["properties"].(map[string]any); props["expected_status"] == nil {
+		t.Error("PatchTrustMarkSubject must have expected_status")
+	}
 }
 
 // pathOp returns the operation map for path+method, or nil.

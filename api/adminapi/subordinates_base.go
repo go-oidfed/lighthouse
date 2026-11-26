@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -291,14 +292,19 @@ func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// statusChangeRequest is the JSON body of PUT /subordinates/{id}/status (v2
+// SubordinateStatusChange). expected_status makes the change conditional
+// (compare-and-swap): a mismatch answers 409 and nothing is written.
+type statusChangeRequest struct {
+	Status         model.Status  `json:"status"`
+	ExpectedStatus *model.Status `json:"expected_status,omitempty"`
+}
+
 func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
-	statusStr := strings.TrimSpace(string(c.Body()))
-	if statusStr == "" {
-		return writeBadRequest(c, "status is required")
-	}
-	status, err := model.ParseStatus(statusStr)
+	body := strings.TrimSpace(string(c.Body()))
+	status, expectedStatus, err := parseStatusChange(body)
 	if err != nil {
 		return writeBadRequest(c, err.Error())
 	}
@@ -306,17 +312,47 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 	var result *model.ExtendedSubordinateInfo
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
+			// A conditional change starts with its compare-and-swap so the
+			// transaction takes the row write-lock before it reads anything:
+			// two overlapping changes then serialize (one gets the 409)
+			// instead of overwriting each other. When the status is to stay
+			// the same the swap is still issued to take the lock (its row
+			// count is ignored).
+			sameStatus := expectedStatus != nil && *expectedStatus == status
+			if expectedStatus != nil {
+				changed, err := tx.Subordinates.TransitionStatusByDBID(id, *expectedStatus, status)
+				if err != nil {
+					return err
+				}
+				if !changed && !sameStatus {
+					if _, err := getSubordinateByDBID(tx.Subordinates, id); err != nil {
+						return err
+					}
+					return model.StatusConflictErrorFmt(
+						"subordinate is not in the expected status %s", expectedStatus,
+					)
+				}
+			}
 			existing, err := getSubordinateByDBID(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
 			oldStatus := existing.Status
+			if expectedStatus != nil && !sameStatus {
+				oldStatus = *expectedStatus
+			} else if expectedStatus != nil && existing.Status != *expectedStatus {
+				return model.StatusConflictErrorFmt(
+					"subordinate is not in the expected status %s", expectedStatus,
+				)
+			}
 
 			if status == model.StatusActive && !subordinateHasKeys(existing) {
 				return fmt.Errorf("status cannot be active without keys")
 			}
-			if err := tx.Subordinates.UpdateStatusByDBID(id, status); err != nil {
-				return err
+			if expectedStatus == nil || sameStatus {
+				if err := tx.Subordinates.UpdateStatusByDBID(id, status); err != nil {
+					return err
+				}
 			}
 
 			info, err := tx.Subordinates.GetByDBID(id)
@@ -346,6 +382,9 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return writeNotFound(c, err.Error())
 		}
+		if _, ok := errors.AsType[model.StatusConflictError](err); ok {
+			return writeConflict(c, err.Error())
+		}
 		if err.Error() == "status cannot be active without keys" {
 			return writeBadRequest(c, err.Error())
 		}
@@ -353,6 +392,33 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 	}
 	h.notifySubordinateJWKSRefresher(result.EntityID)
 	return c.JSON(result)
+}
+
+// parseStatusChange parses the status change body. It accepts the v2 JSON
+// body ({status, expected_status?}) and, for v1 compatibility, the legacy
+// plain-text status value. JSON is detected by a leading '{'.
+func parseStatusChange(body string) (model.Status, *model.Status, error) {
+	if body != "" && body[0] == '{' {
+		var req statusChangeRequest
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			return 0, nil, fmt.Errorf("invalid status change body")
+		}
+		if req.Status == 0 || !req.Status.Valid() {
+			return 0, nil, fmt.Errorf("status is required and must be valid")
+		}
+		if req.ExpectedStatus != nil && !req.ExpectedStatus.Valid() {
+			return 0, nil, fmt.Errorf("invalid expected_status")
+		}
+		return req.Status, req.ExpectedStatus, nil
+	}
+	if body == "" {
+		return 0, nil, fmt.Errorf("status is required")
+	}
+	status, err := model.ParseStatus(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return status, nil, nil
 }
 
 // historyHandlers groups handlers for subordinate history endpoints.

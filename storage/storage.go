@@ -1306,24 +1306,91 @@ func (s *TrustMarkSpecStorage) GetSubject(specIdent, subjectIdent string) (*mode
 	return s.findSubjectByIdent(specIdent, subjectIdent)
 }
 
-// UpdateSubject updates an existing TrustMarkSubject
+// UpdateSubject updates an existing TrustMarkSubject. When
+// subject.ExpectedStatus is set, the write is conditional (compare-and-swap):
+// the status is transitioned atomically (one conditional UPDATE) so two
+// concurrent transitions out of the same status cannot both succeed; a
+// mismatch returns a StatusConflictError and nothing is written, and an
+// expected_status equal to the new status is a check-only call that returns
+// the subject unchanged.
 func (s *TrustMarkSpecStorage) UpdateSubject(specIdent, subjectIdent string, subject *model.AddTrustMarkSubject) (*model.TrustMarkSubject, error) {
 	existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
 	if err != nil {
 		return nil, err
+	}
+	// Check-only (expected == new status): verify and write nothing.
+	if subject.ExpectedStatus != nil && *subject.ExpectedStatus == subject.Status {
+		if existing.Status != *subject.ExpectedStatus {
+			return nil, model.StatusConflictError(
+				"subject is not in the expected status " + subject.ExpectedStatus.String(),
+			)
+		}
+		return existing, nil
 	}
 	existing.EntityID = subject.EntityID
 	existing.Status = subject.Status
 	existing.Description = subject.Description
 	existing.AdditionalClaims = subject.AdditionalClaims
 
-	if err = s.db.Save(existing).Error; err != nil {
+	err = s.db.Transaction(
+		func(tx *gorm.DB) error {
+			if subject.ExpectedStatus != nil {
+				// Atomic gate: only write if the subject is still in the
+				// expected status. The conditional UPDATE takes the row lock so
+				// concurrent conditional writes serialize.
+				changed, err := s.transitionSubjectStatus(tx, existing.ID, *subject.ExpectedStatus, subject.Status)
+				if err != nil {
+					return err
+				}
+				if !changed {
+					return model.StatusConflictError(
+						"subject is not in the expected status " + subject.ExpectedStatus.String(),
+					)
+				}
+			}
+			return tx.Save(existing).Error
+		},
+	)
+	if err != nil {
+		var conflict model.StatusConflictError
+		if errors.As(err, &conflict) {
+			return nil, err
+		}
 		if isUniqueConstraintError(err) {
 			return nil, model.AlreadyExistsError("subject already exists for this trust mark spec")
 		}
 		return nil, errors.Wrap(err, "trust_mark_specs: update subject failed")
 	}
 	return existing, nil
+}
+
+// transitionSubjectStatus sets the status of the subject row id to "to" only
+// if it is currently "from", in one conditional UPDATE on tx, and reports
+// whether a row changed.
+func (s *TrustMarkSpecStorage) transitionSubjectStatus(tx *gorm.DB, id uint, from, to model.Status) (bool, error) {
+	res := tx.Model(&model.TrustMarkSubject{}).
+		Where("id = ? AND status = ?", id, from).
+		Update("status", to)
+	if res.Error != nil {
+		return false, errors.Wrap(res.Error, "trust_mark_specs: transition subject status failed")
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// TransitionSubjectStatus sets a subject's status to "to" only if it is
+// currently "from" (atomic conditional UPDATE) and reports whether it changed.
+// Concurrent transitions out of the same status therefore cannot both
+// succeed. An unknown subject reports false, nil.
+func (s *TrustMarkSpecStorage) TransitionSubjectStatus(specIdent, subjectIdent string, from, to model.Status) (bool, error) {
+	existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
+	if err != nil {
+		var notFound model.NotFoundError
+		if errors.As(err, &notFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return s.transitionSubjectStatus(s.db, existing.ID, from, to)
 }
 
 // DeleteSubject deletes a TrustMarkSubject and revokes all associated trust mark instances.

@@ -3,13 +3,17 @@ package adminapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 
+	"github.com/go-oidfed/lighthouse/storage"
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
@@ -1517,4 +1521,185 @@ func TestTrustMarkSubjectHandlers_RealStoragePersistence(t *testing.T) {
 			t.Errorf("Memory isolation failed: spec tier should remain 'gold', got %v", profile["tier"])
 		}
 	})
+}
+
+// --- TrustMarkSubject expected_status CAS TESTS ---
+
+func TestTrustMarkSubjectStatusCAS(t *testing.T) {
+	t.Parallel()
+
+	// seed creates a spec with one pending subject and returns the app, the
+	// store, the spec type (route spec ident) and the subject id (numeric,
+	// used as the route subject ident).
+	seed := func(t *testing.T, specType, entityID string) (*fiber.App, model.TrustMarkSpecStore, string, uint) {
+		t.Helper()
+		app, specStore := setupRealTrustMarkIssuanceApp(t)
+		if _, err := specStore.Create(&model.AddTrustMarkSpec{TrustMarkType: specType}); err != nil {
+			t.Fatalf("failed to seed spec: %v", err)
+		}
+		subject, err := specStore.CreateSubject(specType, &model.AddTrustMarkSubject{
+			EntityID:    entityID,
+			Status:      model.StatusPending,
+			Description: "orig",
+		})
+		if err != nil {
+			t.Fatalf("failed to seed subject: %v", err)
+		}
+		return app, specStore, specType, subject.ID
+	}
+
+	subjectPath := func(specType, subjectID string) string {
+		return "/trust-marks/issuance-spec/" + specType + "/subjects/" + subjectID
+	}
+
+	t.Run(
+		"ExpectedStatusMismatch409", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subjectID := seed(t, "cas-409-spec", "https://cas-409.example.org")
+			subID := strconv.FormatUint(uint64(subjectID), 10)
+
+			body := `{"entity_id": "https://cas-409.example.org", "status": "active", "expected_status": "blocked"}`
+			req := httptest.NewRequest("PUT", subjectPath(specType, subID), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, respBody := doRequest(t, app, req)
+			assertErrorResponse(t, resp, respBody, http.StatusConflict, "invalid_request")
+
+			// Nothing may have been written.
+			subject, err := specStore.GetSubject(specType, subID)
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if subject.Status != model.StatusPending {
+				t.Errorf("expected status unchanged (pending), got %s", subject.Status)
+			}
+		},
+	)
+
+	t.Run(
+		"ExpectedStatusMatchWrites", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subjectID := seed(t, "cas-match-spec", "https://cas-match.example.org")
+			subID := strconv.FormatUint(uint64(subjectID), 10)
+
+			body := `{"entity_id": "https://cas-match.example.org", "status": "active", "expected_status": "pending"}`
+			req := httptest.NewRequest("PUT", subjectPath(specType, subID), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
+
+			subject, err := specStore.GetSubject(specType, subID)
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if subject.Status != model.StatusActive {
+				t.Errorf("expected status active, got %s", subject.Status)
+			}
+		},
+	)
+
+	t.Run(
+		"ExpectedStatusEqualsNewIsCheckOnly", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subjectID := seed(t, "cas-check-spec", "https://cas-check.example.org")
+			subID := strconv.FormatUint(uint64(subjectID), 10)
+
+			// expected_status == status: check-only, no write. A changed
+			// description must therefore not be persisted.
+			body := `{"entity_id": "https://cas-check.example.org", "status": "pending", "expected_status": "pending", "description": "changed"}`
+			req := httptest.NewRequest("PUT", subjectPath(specType, subID), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
+
+			subject, err := specStore.GetSubject(specType, subID)
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if subject.Status != model.StatusPending {
+				t.Errorf("expected status pending, got %s", subject.Status)
+			}
+			if subject.Description != "orig" {
+				t.Errorf("check-only write must not persist description, got %q", subject.Description)
+			}
+		},
+	)
+}
+
+// TestTrustMarkSubjectStatusConcurrent starts two overlapping conditional
+// subject writes (PUT, expected_status compare-and-swap) on a file-backed
+// SQLite database: exactly one succeeds and the other is answered 409, never
+// a lock error.
+func TestTrustMarkSubjectStatusConcurrent(t *testing.T) {
+	t.Parallel()
+	store, err := storage.NewStorage(storage.Config{Driver: storage.DriverSQLite, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Failed to create storage: %v", err)
+	}
+	specs := store.TrustMarkSpecStorage()
+	spec, err := specs.Create(&model.AddTrustMarkSpec{TrustMarkType: "type-a"})
+	if err != nil {
+		t.Fatalf("create spec: %v", err)
+	}
+	app := fiber.New()
+	registerTrustMarkIssuance(app, specs, nil)
+
+	specID := strconv.FormatUint(uint64(spec.ID), 10)
+	for i := range 10 {
+		entityID := fmt.Sprintf("https://race%d.example.org", i)
+		subject, err := specs.CreateSubject(
+			specID, &model.AddTrustMarkSubject{EntityID: entityID, Status: model.StatusActive},
+		)
+		if err != nil {
+			t.Fatalf("create subject: %v", err)
+		}
+		subID := strconv.FormatUint(uint64(subject.ID), 10)
+		targets := []string{"blocked", "inactive"}
+		codes := make([]int, len(targets))
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for j, target := range targets {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				body := fmt.Sprintf(
+					`{"entity_id": %q, "status": %q, "expected_status": "active"}`, entityID, target,
+				)
+				req := httptest.NewRequest(
+					"PUT", "/trust-marks/issuance-spec/"+specID+"/subjects/"+subID, strings.NewReader(body),
+				)
+				req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+				resp, err := app.Test(req, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
+				if err != nil {
+					codes[j] = -1
+					return
+				}
+				resp.Body.Close()
+				codes[j] = resp.StatusCode
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		winner := -1
+		for j, code := range codes {
+			switch code {
+			case http.StatusOK:
+				if winner != -1 {
+					t.Fatalf("round %d: both changes succeeded", i)
+				}
+				winner = j
+			case http.StatusConflict:
+			default:
+				t.Fatalf("round %d: unexpected status %d (codes %v)", i, code, codes)
+			}
+		}
+		if winner == -1 {
+			t.Fatalf("round %d: no change succeeded (codes %v)", i, codes)
+		}
+		got, _ := specs.GetSubject(specID, subID)
+		if got.Status.String() != targets[winner] {
+			t.Errorf("round %d: status = %s, want %s", i, got.Status, targets[winner])
+		}
+	}
 }

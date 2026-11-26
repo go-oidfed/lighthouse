@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-oidfed/lib/jwx"
@@ -1301,6 +1302,102 @@ func TestUpdateSubordinateStatus(t *testing.T) {
 	)
 }
 
+// --- PUT /subordinates/:subordinateID/status CAS TESTS ---
+
+func TestUpdateSubordinateStatusCAS(t *testing.T) {
+	t.Parallel()
+
+	// addPending subordinates a pending subordinate and returns its DB ID.
+	addPending := func(t *testing.T, app *fiber.App, backends testBackends, entityID string) uint {
+		t.Helper()
+		backends.Subordinates.Add(
+			model.ExtendedSubordinateInfo{
+				BasicSubordinateInfo: model.BasicSubordinateInfo{
+					EntityID: entityID,
+					Status:   model.StatusPending,
+				},
+			},
+		)
+		saved, err := backends.Subordinates.Get(entityID)
+		if err != nil {
+			t.Fatalf("Failed to get subordinate: %v", err)
+		}
+		return saved.ID
+	}
+
+	t.Run(
+		"ExpectedStatusMatch", func(t *testing.T) {
+			t.Parallel()
+			app, backends := setupSubordinateBaseApp(t)
+			id := addPending(t, app, backends, "https://cas-match.example.org")
+
+			req := httptest.NewRequest(
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+				strings.NewReader(`{"status":"blocked","expected_status":"pending"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
+
+			updated, err := backends.Subordinates.Get("https://cas-match.example.org")
+			if err != nil {
+				t.Fatalf("Failed to get subordinate: %v", err)
+			}
+			if updated.Status != model.StatusBlocked {
+				t.Errorf("Expected status blocked, got %s", updated.Status)
+			}
+		},
+	)
+
+	t.Run(
+		"ExpectedStatusMismatch", func(t *testing.T) {
+			t.Parallel()
+			app, backends := setupSubordinateBaseApp(t)
+			id := addPending(t, app, backends, "https://cas-mismatch.example.org")
+
+			req := httptest.NewRequest(
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+				strings.NewReader(`{"status":"blocked","expected_status":"active"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, respBody := doRequest(t, app, req)
+			assertErrorResponse(t, resp, respBody, http.StatusConflict, "invalid_request")
+
+			// Nothing may have been written.
+			updated, err := backends.Subordinates.Get("https://cas-mismatch.example.org")
+			if err != nil {
+				t.Fatalf("Failed to get subordinate: %v", err)
+			}
+			if updated.Status != model.StatusPending {
+				t.Errorf("Expected status unchanged (pending), got %s", updated.Status)
+			}
+		},
+	)
+
+	t.Run(
+		"LegacyPlainTextStillWorks", func(t *testing.T) {
+			t.Parallel()
+			app, backends := setupSubordinateBaseApp(t)
+			id := addPending(t, app, backends, "https://cas-plain.example.org")
+
+			req := httptest.NewRequest(
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id), strings.NewReader("blocked"),
+			)
+			req.Header.Set("Content-Type", "text/plain")
+			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
+
+			updated, err := backends.Subordinates.Get("https://cas-plain.example.org")
+			if err != nil {
+				t.Fatalf("Failed to get subordinate: %v", err)
+			}
+			if updated.Status != model.StatusBlocked {
+				t.Errorf("Expected status blocked, got %s", updated.Status)
+			}
+		},
+	)
+}
+
 // --- GET /subordinates/:subordinateID/history TESTS ---
 
 func TestGetSubordinateHistory(t *testing.T) {
@@ -1567,4 +1664,92 @@ func TestGetSubordinateHistory(t *testing.T) {
 			assertErrorResponse(t, resp, respBody, http.StatusBadRequest, "invalid_request")
 		},
 	)
+}
+
+// --- PUT /subordinates/:subordinateID/status CONCURRENCY ---
+
+// addSubordinateForStatusTest adds a subordinate and returns its DB id.
+func addSubordinateForStatusTest(t *testing.T, backends model.Backends, entityID string, status model.Status) uint {
+	t.Helper()
+	if err := backends.Subordinates.Add(
+		model.ExtendedSubordinateInfo{
+			BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: entityID, Status: status},
+		},
+	); err != nil {
+		t.Fatalf("Failed to add subordinate: %v", err)
+	}
+	saved, err := backends.Subordinates.Get(entityID)
+	if err != nil {
+		t.Fatalf("Failed to get subordinate: %v", err)
+	}
+	return saved.ID
+}
+
+// TestUpdateSubordinateStatusConcurrent starts two overlapping conditional
+// changes from the same status on a file-backed SQLite database: exactly one
+// succeeds, the other is answered 409, never a lock error, and the status is
+// the winner's.
+func TestUpdateSubordinateStatusConcurrent(t *testing.T) {
+	t.Parallel()
+	store, err := storage.NewStorage(storage.Config{Driver: storage.DriverSQLite, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Failed to create storage: %v", err)
+	}
+	backends, err := store.Backends(storage.JTIStorageDB)
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	app := fiber.New()
+	registerSubordinatesBase(app, backends, nil)
+
+	for i := range 10 {
+		entityID := fmt.Sprintf("https://race%d.example.org", i)
+		id := addSubordinateForStatusTest(t, backends, entityID, model.StatusPending)
+		targets := []string{"blocked", "inactive"}
+		codes := make([]int, len(targets))
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for j, target := range targets {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				req := httptest.NewRequest(
+					"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+					strings.NewReader(fmt.Sprintf(`{"status":%q,"expected_status":"pending"}`, target)),
+				)
+				req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+				resp, err := app.Test(req, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
+				if err != nil {
+					codes[j] = -1
+					return
+				}
+				resp.Body.Close()
+				codes[j] = resp.StatusCode
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		winner := -1
+		for j, code := range codes {
+			switch code {
+			case http.StatusOK:
+				if winner != -1 {
+					t.Fatalf("round %d: both changes succeeded", i)
+				}
+				winner = j
+			case http.StatusConflict:
+			default:
+				t.Fatalf("round %d: unexpected status %d (codes %v)", i, code, codes)
+			}
+		}
+		if winner == -1 {
+			t.Fatalf("round %d: no change succeeded (codes %v)", i, codes)
+		}
+		saved, _ := backends.Subordinates.Get(entityID)
+		if saved.Status.String() != targets[winner] {
+			t.Errorf("round %d: status = %s, want %s", i, saved.Status, targets[winner])
+		}
+	}
 }

@@ -146,6 +146,10 @@ type TrustMarkSpecStore interface {
 	UpdateSubject(specIdent, subjectIdent string, subject *AddTrustMarkSubject) (*TrustMarkSubject, error)
 	DeleteSubject(specIdent, subjectIdent string) error
 	ChangeSubjectStatus(specIdent, subjectIdent string, status Status) (*TrustMarkSubject, error)
+	// TransitionSubjectStatus sets a subject's status to "to" only if it is
+	// currently "from" (atomic conditional UPDATE) and reports whether it
+	// changed. An unknown subject reports false, nil.
+	TransitionSubjectStatus(specIdent, subjectIdent string, from, to Status) (bool, error)
 }
 
 // AddTrustMarkSpec represents the payload for creating or updating a TrustMarkSpec.
@@ -167,4 +171,8 @@ type AddTrustMarkSubject struct {
 	Status           Status         `json:"status"`
 	Description      string         `json:"description,omitempty"`
 	AdditionalClaims map[string]any `json:"additional_claims,omitempty"`
+	// ExpectedStatus is a request-only compare-and-swap guard: when set, the
+	// write only applies if the subject is currently in this status (else
+	// StatusConflictError). Ignored on create.
+	ExpectedStatus *Status `json:"expected_status,omitempty"`
 }
