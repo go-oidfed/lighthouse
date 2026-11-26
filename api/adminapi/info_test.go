@@ -47,14 +47,14 @@ type canIssueCtrl struct {
 
 func (c canIssueCtrl) CanIssueTrustMarks() bool { return c.issue }
 
-// TestV2InfoReportsCapabilities verifies GET /api/v2/admin/info reports the
+// TestV2InfoReportsCapabilities verifies GET /api/admin/v2/info reports the
 // v2 contract version, the software version, and the iteration-1 feature set:
 // implemented and always-available features listed, unimplemented or
 // unconfigured ones absent.
 func TestV2InfoReportsCapabilities(t *testing.T) {
 	app := setupV1V2App(t)
 
-	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/info", nil))
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/info", nil))
 	requireStatus(t, resp, body, http.StatusOK)
 	var info infoResponse
 	if err := json.Unmarshal(body, &info); err != nil {
@@ -97,7 +97,7 @@ func TestV2InfoTrustMarkIssuanceRequiresEnabledEndpoint(t *testing.T) {
 	const withIssuance = true
 	app := setupV1V2AppWithController(t, canIssueCtrl{issue: withIssuance})
 
-	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/info", nil))
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/info", nil))
 	requireStatus(t, resp, body, http.StatusOK)
 	var info infoResponse
 	if err := json.Unmarshal(body, &info); err != nil {
@@ -116,22 +116,22 @@ func TestV2RenamedPathsServe(t *testing.T) {
 	app := setupV1V2App(t)
 
 	// Renamed authority hints list route returns the v1 shape.
-	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/authorities", nil))
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/authorities", nil))
 	requireStatus(t, resp, body, http.StatusOK)
 	if got := strings.TrimSpace(string(body)); got != "[]" {
-		t.Errorf("GET /api/v2/admin/authorities = %q, want []", got)
+		t.Errorf("GET /api/admin/v2/authorities = %q, want []", got)
 	}
 
 	// The v2 mount serves the v2 spec at /openapi.yaml.
-	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v2/admin/openapi.yaml", nil))
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/openapi.yaml", nil))
 	requireStatus(t, resp, body, http.StatusOK)
 	var doc map[string]any
 	if err := yaml.Unmarshal(body, &doc); err != nil {
 		t.Fatalf("failed to parse served v2 openapi.yaml: %v", err)
 	}
 	paths, _ := doc["paths"].(map[string]any)
-	if _, ok := paths["/api/v2/admin/authorities"]; !ok {
-		t.Error("served v2 spec must contain /api/v2/admin/authorities")
+	if _, ok := paths["/api/admin/v2/authorities"]; !ok {
+		t.Error("served v2 spec must contain /api/admin/v2/authorities")
 	}
 
 	// v1 stays on its own paths in the same app.

@@ -30,7 +30,7 @@ externalDocs:
   description: OpenID Federation 1.0 specification
   url: https://openid.net/specs/openid-federation-1_0.html
 paths:
-  /api/v2/admin/info:
+  /api/admin/v2/info:
     get:
       tags:
         - Info
@@ -49,54 +49,54 @@ paths:
 
         - `conditional_status`: status-changing routes accept `expected_status`
           (compare-and-swap; a mismatch answers 409 and changes nothing).
-        - `audit_log`: `/api/v2/admin/auditlog`.
-        - `authority_hints`: `/api/v2/admin/authorities`, `/api/v2/admin/authorities/{authorityHintID}`.
-        - `entity_configuration`: `/api/v2/admin/entity-configuration`,
-          `/api/v2/admin/entity-configuration/config`.
-        - `published_trust_marks`: `/api/v2/admin/entity-configuration/config/trust-marks`,
-          `/api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}`.
-        - `keys`: `/api/v2/admin/keys`, `/api/v2/admin/keys/{kid}`,
-          `/api/v2/admin/entity-configuration/jwks`.
-        - `kms`: `/api/v2/admin/kms`, `/api/v2/admin/kms/alg`,
-          `/api/v2/admin/kms/rsa-key-len`. Implies `keys`.
-        - `kms_rotation`: `/api/v2/admin/kms/rotate`,
-          `/api/v2/admin/kms/rotation`. Implies `kms`.
-        - `federation_endpoints`: `/api/v2/admin/federation-endpoints`,
-          `/api/v2/admin/federation-endpoints/{type}`.
-        - `subordinates`: `/api/v2/admin/subordinates`,
-          `/api/v2/admin/subordinates/{subordinateID}`.
-        - `subordinate_config`: `/api/v2/admin/subordinates/config`.
-        - `subordinate_status`: `/api/v2/admin/subordinates/{subordinateID}/status`.
-        - `subordinate_jwks`: `/api/v2/admin/subordinates/{subordinateID}/jwks`,
-          `/api/v2/admin/subordinates/{subordinateID}/jwks/{kid}`.
-        - `subordinate_metadata`: `/api/v2/admin/subordinates/{subordinateID}/metadata`.
-        - `subordinate_metadata_entity_type`: `/api/v2/admin/subordinates/{subordinateID}/metadata/{entityType}`.
-        - `subordinate_metadata_policy`: `/api/v2/admin/subordinates/{subordinateID}/metadata-policy`.
-        - `subordinate_metadata_policy_entity_type`: `/api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}`.
-        - `subordinate_constraints`: `/api/v2/admin/subordinates/{subordinateID}/constraints`.
-        - `subordinate_statement`: `/api/v2/admin/subordinates/{subordinateID}/statement`.
-        - `general_metadata_policy`: `/api/v2/admin/subordinates/metadata-policy`.
-        - `general_metadata_policy_entity_type`: `/api/v2/admin/subordinates/metadata-policy/{entityType}`.
-        - `general_constraints`: `/api/v2/admin/subordinates/constraints`.
-        - `metadata_policy_crit`: `/api/v2/admin/subordinates/metadata-policy-crit`,
-          `/api/v2/admin/subordinates/metadata-policy-crit/{operator}`.
-        - `enroll_check`: `/api/v2/admin/subordinates/{subordinateID}/enroll-check`;
+        - `audit_log`: `/api/admin/v2/auditlog`.
+        - `authority_hints`: `/api/admin/v2/authorities`, `/api/admin/v2/authorities/{authorityHintID}`.
+        - `entity_configuration`: `/api/admin/v2/entity-configuration`,
+          `/api/admin/v2/entity-configuration/config`.
+        - `published_trust_marks`: `/api/admin/v2/entity-configuration/config/trust-marks`,
+          `/api/admin/v2/entity-configuration/config/trust-marks/{trustMarkID}`.
+        - `keys`: `/api/admin/v2/keys`, `/api/admin/v2/keys/{kid}`,
+          `/api/admin/v2/entity-configuration/jwks`.
+        - `kms`: `/api/admin/v2/kms`, `/api/admin/v2/kms/alg`,
+          `/api/admin/v2/kms/rsa-key-len`. Implies `keys`.
+        - `kms_rotation`: `/api/admin/v2/kms/rotate`,
+          `/api/admin/v2/kms/rotation`. Implies `kms`.
+        - `federation_endpoints`: `/api/admin/v2/federation-endpoints`,
+          `/api/admin/v2/federation-endpoints/{type}`.
+        - `subordinates`: `/api/admin/v2/subordinates`,
+          `/api/admin/v2/subordinates/{subordinateID}`.
+        - `subordinate_config`: `/api/admin/v2/subordinates/config`.
+        - `subordinate_status`: `/api/admin/v2/subordinates/{subordinateID}/status`.
+        - `subordinate_jwks`: `/api/admin/v2/subordinates/{subordinateID}/jwks`,
+          `/api/admin/v2/subordinates/{subordinateID}/jwks/{kid}`.
+        - `subordinate_metadata`: `/api/admin/v2/subordinates/{subordinateID}/metadata`.
+        - `subordinate_metadata_entity_type`: `/api/admin/v2/subordinates/{subordinateID}/metadata/{entityType}`.
+        - `subordinate_metadata_policy`: `/api/admin/v2/subordinates/{subordinateID}/metadata-policy`.
+        - `subordinate_metadata_policy_entity_type`: `/api/admin/v2/subordinates/{subordinateID}/metadata-policy/{entityType}`.
+        - `subordinate_constraints`: `/api/admin/v2/subordinates/{subordinateID}/constraints`.
+        - `subordinate_statement`: `/api/admin/v2/subordinates/{subordinateID}/statement`.
+        - `general_metadata_policy`: `/api/admin/v2/subordinates/metadata-policy`.
+        - `general_metadata_policy_entity_type`: `/api/admin/v2/subordinates/metadata-policy/{entityType}`.
+        - `general_constraints`: `/api/admin/v2/subordinates/constraints`.
+        - `metadata_policy_crit`: `/api/admin/v2/subordinates/metadata-policy-crit`,
+          `/api/admin/v2/subordinates/metadata-policy-crit/{operator}`.
+        - `enroll_check`: `/api/admin/v2/subordinates/{subordinateID}/enroll-check`;
           only when an enroll endpoint with an entity checker is configured (evaluated per
           request, as endpoints can be reloaded).
-        - `trust_anchors`: `/api/v2/admin/trust-anchors`, `/api/v2/admin/trust-anchors/{id}`.
-        - `trust_mark_types`: `/api/v2/admin/trust-marks/types`,
-          `/api/v2/admin/trust-marks/types/{trustMarkTypeID}`.
-        - `trust_mark_issuers`: `/api/v2/admin/trust-marks/issuers`,
-          `/api/v2/admin/trust-marks/issuers/{issuerID}`.
-        - `trust_mark_owners`: `/api/v2/admin/trust-marks/owners`,
-          `/api/v2/admin/trust-marks/owners/{ownerID}`.
-        - `trust_mark_issuance`: `/api/v2/admin/trust-marks/issuance-spec`,
-          `/api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}`;
+        - `trust_anchors`: `/api/admin/v2/trust-anchors`, `/api/admin/v2/trust-anchors/{id}`.
+        - `trust_mark_types`: `/api/admin/v2/trust-marks/types`,
+          `/api/admin/v2/trust-marks/types/{trustMarkTypeID}`.
+        - `trust_mark_issuers`: `/api/admin/v2/trust-marks/issuers`,
+          `/api/admin/v2/trust-marks/issuers/{issuerID}`.
+        - `trust_mark_owners`: `/api/admin/v2/trust-marks/owners`,
+          `/api/admin/v2/trust-marks/owners/{ownerID}`.
+        - `trust_mark_issuance`: `/api/admin/v2/trust-marks/issuance-spec`,
+          `/api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}`;
           only when the instance can issue trust marks (an issuer is configured).
-        - `trust_mark_subjects`: `/api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}/subjects`,
-          `/api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}/subjects/{trustMarkSubjectID}`.
+        - `trust_mark_subjects`: `/api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}/subjects`,
+          `/api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}/subjects/{trustMarkSubjectID}`.
           Implies `trust_mark_issuance`.
-        - `trust_mark_instances`: `/api/v2/admin/trust-marks/instances`.
+        - `trust_mark_instances`: `/api/admin/v2/trust-marks/instances`.
         - `eligibility_check`: entity eligibility checking as part of trust mark issuance:
           the issuance spec supports `eligibility_config` and issuance runs the configured
           entity checker. Reported only when the implementation provides eligibility
@@ -115,7 +115,7 @@ paths:
           description: Successfully returned the instance information.
         '500':
           $ref: '#/components/responses/ServerError'
-  /api/v2/admin/auditlog:
+  /api/admin/v2/auditlog:
     get:
       tags:
         - Audit Log
@@ -199,7 +199,7 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
       operationId: getAuditLog
-  /api/v2/admin/authorities:
+  /api/admin/v2/authorities:
     summary: Path used to manage the list of authority hints.
     description: >-
       The REST endpoint/path used to list and create zero or more `AuthorityHint` entities.  This path
@@ -247,7 +247,7 @@ paths:
       operationId: createAuthorityHint
       summary: Create an AuthorityHint
       description: Creates a new instance of an `AuthorityHint`.
-  /api/v2/admin/authorities/{authorityHintID}:
+  /api/admin/v2/authorities/{authorityHintID}:
     summary: Path used to manage a single AuthorityHint.
     description: >-
       The REST endpoint/path used to get, update, and delete single instances of an `AuthorityHint`. 
@@ -353,7 +353,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/AuthorityHintIDParam'
 
-  /api/v2/admin/entity-configuration:
+  /api/admin/v2/entity-configuration:
     get:
       tags:
         - Entity Configuration
@@ -399,10 +399,10 @@ paths:
         Returns the entity configuration as JSON, in the same format in which
         it is also encoded in the entity configuration (as exposed via the
         `/.well-known/openid-federation` endpoint). Compared to
-        `/api/v2/admin/entity-configuration/config` it uses a different
+        `/api/admin/v2/entity-configuration/config` it uses a different
         format and additionally contains derived information such as `jwks`,
         `authority_hints`, `iss`, `sub`, `trust_mark_issuers`, etc.
-  /api/v2/admin/entity-configuration/config:
+  /api/admin/v2/entity-configuration/config:
     summary: Manage the entity configuration settings.
     description: >-
       General entity configuration settings: the statement lifetime, the
@@ -497,7 +497,7 @@ paths:
       summary: Reset entity configuration settings
       description: Resets the entity configuration settings to their defaults.
 
-  /api/v2/admin/entity-configuration/config/trust-marks:
+  /api/admin/v2/entity-configuration/config/trust-marks:
     summary: Path used to manage trust marks in the entity configuration.
     description: >-
       Endpoints to list and create trust marks. To create a trust mark, provide one of:
@@ -589,7 +589,7 @@ paths:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: createEntityConfigurationTrustMark
       summary: Create a trust mark in the entity configuration
-  /api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}:
+  /api/admin/v2/entity-configuration/config/trust-marks/{trustMarkID}:
     summary: Path used to manage a single trust mark in the entity configuration.
     description: Get, update, or delete a single trust mark.
     get:
@@ -719,7 +719,7 @@ paths:
       summary: Delete a trust mark
     parameters:
       - $ref: '#/components/parameters/TrustMarkIDParam'
-  /api/v2/admin/entity-configuration/jwks:
+  /api/admin/v2/entity-configuration/jwks:
     get:
       tags:
         - Keys
@@ -742,7 +742,7 @@ paths:
           $ref: '#/components/responses/ServerError'
       operationId: getPublishedJWKS
       summary: Get published JWKS
-  /api/v2/admin/keys:
+  /api/admin/v2/keys:
     get:
       tags:
         - Keys
@@ -784,7 +784,7 @@ paths:
       operationId: addPublicKey
       summary: Add a new public key
     
-  /api/v2/admin/keys/{kid}:
+  /api/admin/v2/keys/{kid}:
     post:
       requestBody:
         content:
@@ -877,7 +877,7 @@ paths:
         required: true
         schema:
           type: string
-  /api/v2/admin/federation-endpoints:
+  /api/admin/v2/federation-endpoints:
     summary: Manage federation endpoints.
     description: List and create federation endpoint configurations.
     get:
@@ -905,7 +905,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AddFederationEndpoint'
-  /api/v2/admin/federation-endpoints/{type}:
+  /api/admin/v2/federation-endpoints/{type}:
     summary: Manage a single federation endpoint by type.
     description: Get, update, or delete a federation endpoint by type.
     get:
@@ -987,7 +987,7 @@ paths:
           type: string
         in: path
         required: true
-  /api/v2/admin/kms:
+  /api/admin/v2/kms:
     get:
       tags:
         - Keys
@@ -1003,7 +1003,7 @@ paths:
       operationId: getKMSInfo
       summary: Get KMS information
       description: Returns which KMS is active and which signing algorithm is configured.
-  /api/v2/admin/kms/alg:
+  /api/admin/v2/kms/alg:
     put:
       requestBody:
         content:
@@ -1029,7 +1029,7 @@ paths:
       operationId: updateKMSAlg
       summary: Update KMS signing algorithm
       description: Change the active signing algorithm.
-  /api/v2/admin/kms/rotate:
+  /api/admin/v2/kms/rotate:
     post:
       tags:
         - Keys
@@ -1057,7 +1057,7 @@ paths:
           $ref: '#/components/responses/ServerError'
       operationId: triggerKMSRotation
       summary: Trigger KMS key rotation
-  /api/v2/admin/kms/rotation:
+  /api/admin/v2/kms/rotation:
     get:
       tags:
         - Keys
@@ -1124,7 +1124,7 @@ paths:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: patchKMSRotationOptions
       summary: Patch KMS rotation options
-  /api/v2/admin/kms/rsa-key-len:
+  /api/admin/v2/kms/rsa-key-len:
     put:
       requestBody:
         content:
@@ -1151,7 +1151,7 @@ paths:
       operationId: updateKMSRSAKeyLen
       summary: Update KMS RSA Key Length
       description: Change the key length of newly generated RSA keys.
-  /api/v2/admin/subordinates:
+  /api/admin/v2/subordinates:
     get:
       tags:
         - Subordinates
@@ -1208,7 +1208,7 @@ paths:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: createSubordinate
       summary: Create a subordinate
-  /api/v2/admin/subordinates/config:
+  /api/admin/v2/subordinates/config:
     summary: Manage the general subordinate configuration.
     description: >-
       General configuration applied to subordinate entity statements: the
@@ -1302,7 +1302,7 @@ paths:
       operationId: resetSubordinateConfig
       summary: Reset general subordinate configuration
       description: Resets the general subordinate configuration to its defaults.
-  /api/v2/admin/subordinates/constraints:
+  /api/admin/v2/subordinates/constraints:
     get:
       tags:
         - General Constraints
@@ -1383,7 +1383,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: deleteGeneralConstraints
-  /api/v2/admin/subordinates/metadata-policy:
+  /api/admin/v2/subordinates/metadata-policy:
     get:
       tags:
         - General Metadata Policies
@@ -1462,7 +1462,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: deleteGeneralMetadataPolicies
-  /api/v2/admin/subordinates/metadata-policy/{entityType}:
+  /api/admin/v2/subordinates/metadata-policy/{entityType}:
     put:
       requestBody:
         content:
@@ -1497,7 +1497,7 @@ paths:
           type: string
         in: path
         required: true
-  /api/v2/admin/subordinates/metadata-policy-crit:
+  /api/admin/v2/subordinates/metadata-policy-crit:
     summary: Path used to manage the list of critical metadata policy operators.
     description: >-
       The REST endpoint/path used to list and create zero or more critical metadata policy operator
@@ -1564,7 +1564,7 @@ paths:
         - $ref: '#/components/parameters/AuditMessageParam'
       operationId: setCriticalMetadataPolicyOperators
       summary: Create or Update critical metadata policy operators
-  /api/v2/admin/subordinates/metadata-policy-crit/{operator}:
+  /api/admin/v2/subordinates/metadata-policy-crit/{operator}:
     summary: Path used to manage a single critical metadata policy operator.
     description: Manage a single critical metadata policy operator entry.
     delete:
@@ -1585,7 +1585,7 @@ paths:
           $ref: '#/components/schemas/MetadataPolicyOperatorName'
         in: path
         required: true
-  /api/v2/admin/subordinates/{subordinateID}:
+  /api/admin/v2/subordinates/{subordinateID}:
     get:
       tags:
         - Subordinates
@@ -1694,7 +1694,7 @@ paths:
           $ref: '#/components/schemas/InternalID'
         in: path
         required: true
-  /api/v2/admin/subordinates/{subordinateID}/constraints:
+  /api/admin/v2/subordinates/{subordinateID}/constraints:
     post:
       tags:
         - Subordinate Constraints
@@ -1784,7 +1784,7 @@ paths:
       summary: Deletes all subordinate-specific constraints.
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
-  /api/v2/admin/subordinates/{subordinateID}/enroll-check:
+  /api/admin/v2/subordinates/{subordinateID}/enroll-check:
     post:
       tags:
         - Enroll Check
@@ -1832,7 +1832,7 @@ paths:
       operationId: checkSubordinateEnroll
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
-  /api/v2/admin/subordinates/{subordinateID}/jwks:
+  /api/admin/v2/subordinates/{subordinateID}/jwks:
     post:
       tags:
         - Subordinate Keys
@@ -1885,7 +1885,7 @@ paths:
       summary: Create or update the subordinate's jwks
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
-  /api/v2/admin/subordinates/{subordinateID}/jwks/{kid}:
+  /api/admin/v2/subordinates/{subordinateID}/jwks/{kid}:
     delete:
       tags:
         - Subordinate Keys
@@ -1915,7 +1915,7 @@ paths:
       operationId: deleteSubordinateJWK
       summary: Deletes a JWK from the subordinate's jwks
   # Removed subordinate crit endpoints; crit is part of additional-claims rows
-  /api/v2/admin/subordinates/{subordinateID}/metadata:
+  /api/admin/v2/subordinates/{subordinateID}/metadata:
     put:
       requestBody:
         content:
@@ -2017,7 +2017,7 @@ paths:
           $ref: '#/components/schemas/InternalID'
         in: path
         required: true
-  /api/v2/admin/subordinates/{subordinateID}/metadata/{entityType}:
+  /api/admin/v2/subordinates/{subordinateID}/metadata/{entityType}:
     put:
       requestBody:
         content:
@@ -2045,7 +2045,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
       - $ref: '#/components/parameters/EntityTypeParam'
-  /api/v2/admin/subordinates/{subordinateID}/metadata-policy:
+  /api/admin/v2/subordinates/{subordinateID}/metadata-policy:
     post:
       tags:
         - Subordinate Metadata Policies
@@ -2139,7 +2139,7 @@ paths:
           $ref: '#/components/schemas/InternalID'
         in: path
         required: true
-  /api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}:
+  /api/admin/v2/subordinates/{subordinateID}/metadata-policy/{entityType}:
     put:
       requestBody:
         content:
@@ -2167,7 +2167,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
       - $ref: '#/components/parameters/EntityTypeParam'
-  /api/v2/admin/subordinates/{subordinateID}/statement:
+  /api/admin/v2/subordinates/{subordinateID}/statement:
     get:
       tags:
         - Subordinates
@@ -2212,7 +2212,7 @@ paths:
       summary: Get subordinate statement JSON
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
-  /api/v2/admin/subordinates/{subordinateID}/status:
+  /api/admin/v2/subordinates/{subordinateID}/status:
     put:
       tags:
         - Subordinates
@@ -2265,7 +2265,7 @@ paths:
       operationId: changeSubordinateStatus
     parameters:
       - $ref: '#/components/parameters/SubordinateIDParam'
-  /api/v2/admin/trust-anchors:
+  /api/admin/v2/trust-anchors:
     summary: Manage the trust anchor repository.
     description: List and create trust anchors.
     get:
@@ -2293,7 +2293,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AddTrustAnchor'
-  /api/v2/admin/trust-anchors/{id}:
+  /api/admin/v2/trust-anchors/{id}:
     summary: Manage a single trust anchor.
     description: Get, update, or delete a trust anchor by its internal id.
     get:
@@ -2370,7 +2370,7 @@ paths:
           $ref: '#/components/schemas/InternalID'
         in: path
         required: true
-  /api/v2/admin/trust-marks/instances:
+  /api/admin/v2/trust-marks/instances:
     get:
       tags:
         - Trust Mark Issuance
@@ -2440,7 +2440,7 @@ paths:
           $ref: '#/components/responses/BadRequestError'
         '500':
           $ref: '#/components/responses/ServerError'
-  /api/v2/admin/trust-marks/issuance-spec:
+  /api/admin/v2/trust-marks/issuance-spec:
     summary: Path used to manage issuance specifications for trust mark types.
     description: >-
       The REST endpoint/path used to list and create zero or more `TrustMarkSpec` entities. This path
@@ -2488,7 +2488,7 @@ paths:
       operationId: createTrustMarkIssuanceSpec
       summary: Create a TrustMarkSpec
       description: Creates a new instance of a `TrustMarkSpec`.
-  /api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}:
+  /api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}:
     summary: Path used to manage a single TrustMarkSpec.
     description: >-
       The REST endpoint/path used to get, update, and delete single instances of a `TrustMarkSpec`.
@@ -2587,7 +2587,7 @@ paths:
       description: Deletes an existing `TrustMarkSpec`.
     parameters:
       - $ref: '#/components/parameters/TrustMarkSpecIDParam'
-  /api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}/subjects:
+  /api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}/subjects:
     summary: Manage subjects for a TrustMarkSpec.
     description: List and create subjects eligible for issuance under a TrustMarkSpec.
     get:
@@ -2649,7 +2649,7 @@ paths:
       operationId: createTrustMarkSubject
       summary: Create a TrustMarkSubject
       description: Creates a new instance of a `TrustMarkSubject`.
-  /api/v2/admin/trust-marks/issuance-spec/{trustMarkSpecID}/subjects/{trustMarkSubjectID}:
+  /api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}/subjects/{trustMarkSubjectID}:
     summary: Manage a single TrustMarkSubject.
     description: Get, update, patch, or delete a single `TrustMarkSubject`.
     get:
@@ -2772,7 +2772,7 @@ paths:
         Deletes an existing `TrustMarkSubject`. Its issued instances of the
         spec's trust mark type (linked and unlinked) are revoked in the same
         transaction; a failed revocation rolls the deletion back.
-  /api/v2/admin/trust-marks/issuers:
+  /api/admin/v2/trust-marks/issuers:
     summary: Path used to manage global trust mark issuers.
     get:
       tags:
@@ -2800,7 +2800,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TrustMarkIssuer'
-  /api/v2/admin/trust-marks/issuers/{issuerID}:
+  /api/admin/v2/trust-marks/issuers/{issuerID}:
     get:
       tags:
         - Federation Trust Marks
@@ -2878,7 +2878,7 @@ paths:
           uuid:
             summary: UUID
             value: f4b493bc-a5af-11f0-99ee-a71e7c554cad
-  /api/v2/admin/trust-marks/owners:
+  /api/admin/v2/trust-marks/owners:
     summary: Path used to manage global trust mark owners.
     get:
       tags:
@@ -2909,7 +2909,7 @@ paths:
                 $ref: '#/components/schemas/TrustMarkOwner'
           description: Created owner.
     
-  /api/v2/admin/trust-marks/owners/{ownerID}:
+  /api/admin/v2/trust-marks/owners/{ownerID}:
     get:
       tags:
         - Federation Trust Marks
@@ -2981,7 +2981,7 @@ paths:
           $ref: '#/components/responses/NotFoundError'
     parameters:
       - $ref: '#/components/parameters/OwnerIDParam'
-  /api/v2/admin/trust-marks/types:
+  /api/admin/v2/trust-marks/types:
     summary: Path used to manage the list of trust mark types.
     description: >-
       The REST endpoint/path used to list and create zero or more `TrustMarkType` entities. This path
@@ -3029,7 +3029,7 @@ paths:
       operationId: createTrustMarkType
       summary: Create a TrustMarkType
       description: Creates a new instance of a `TrustMarkType`.
-  /api/v2/admin/trust-marks/types/{trustMarkTypeID}:
+  /api/admin/v2/trust-marks/types/{trustMarkTypeID}:
     summary: Path used to manage a single TrustMarkType.
     description: >-
       The REST endpoint/path used to get, update, and delete single instances of a `TrustMarkType`. 
@@ -4502,7 +4502,7 @@ components:
     SubordinateStatusChange:
       description: >-
         Object body of a subordinate status change. Keys are not part of a status
-        change: set them via `PUT /api/v2/admin/subordinates/{subordinateID}/jwks`
+        change: set them via `PUT /api/admin/v2/subordinates/{subordinateID}/jwks`
         or via the jwks field of the subordinate resource's PUT/PATCH.
       type: object
       required:

@@ -99,7 +99,7 @@ func Register(
 	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
 ) error {
 	v1 := r.Group("/api/v1/admin")
-	v2 := r.Group("/api/v2/admin")
+	v2 := r.Group("/api/admin/v2")
 	if err := RegisterV1(v1, serverURL, storages, fedEntity, keyManagement, ctrl, opts); err != nil {
 		return err
 	}

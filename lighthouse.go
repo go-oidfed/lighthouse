@@ -474,7 +474,7 @@ func initAdminAPI(
 
 	if admin.CORS.Enabled && adminAPIServer == server && !serverConf.CORS.Enabled {
 		adminAPIServer.Use(
-			[]string{"/api/v1/admin", "/api/v2/admin"},
+			[]string{"/api/v1/admin", "/api/admin/v2"},
 			cors.New(corsConfigFromConf(admin.CORS)),
 		)
 		log.Info().Msg("CORS enabled for admin API routes on main server")

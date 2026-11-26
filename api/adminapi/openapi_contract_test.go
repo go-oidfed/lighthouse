@@ -132,11 +132,11 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 
 	// Renamed paths must resolve in the v2 spec.
 	renamedPaths := []string{
-		"/api/v2/admin/authorities/{authorityHintID}",
-		"/api/v2/admin/keys/{kid}",
-		"/api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}",
-		"/api/v2/admin/subordinates/metadata-policy/{entityType}",
-		"/api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}",
+		"/api/admin/v2/authorities/{authorityHintID}",
+		"/api/admin/v2/keys/{kid}",
+		"/api/admin/v2/entity-configuration/config/trust-marks/{trustMarkID}",
+		"/api/admin/v2/subordinates/metadata-policy/{entityType}",
+		"/api/admin/v2/subordinates/{subordinateID}/metadata-policy/{entityType}",
 	}
 	for _, p := range renamedPaths {
 		if _, ok := paths[p]; !ok {
@@ -149,12 +149,12 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 		schema   string
 		identity string
 	}{
-		"/api/v2/admin/authorities/{authorityHintID}": {"UpdateAuthorityHint", "entity_id"},
+		"/api/admin/v2/authorities/{authorityHintID}": {"UpdateAuthorityHint", "entity_id"},
 		// keys/{kid} PUT only sets the key expiry; inline schema, no identity.
-		"/api/v2/admin/keys/{kid}": {"", ""},
-		"/api/v2/admin/entity-configuration/config/trust-marks/{trustMarkID}": {"AddTrustMark", ""},
-		"/api/v2/admin/subordinates/metadata-policy/{entityType}":             {"EntityTypedMetadataPolicy", ""},
-		"/api/v2/admin/subordinates/{subordinateID}/metadata-policy/{entityType}": {
+		"/api/admin/v2/keys/{kid}": {"", ""},
+		"/api/admin/v2/entity-configuration/config/trust-marks/{trustMarkID}": {"AddTrustMark", ""},
+		"/api/admin/v2/subordinates/metadata-policy/{entityType}":             {"EntityTypedMetadataPolicy", ""},
+		"/api/admin/v2/subordinates/{subordinateID}/metadata-policy/{entityType}": {
 			"EntityTypedMetadataPolicy",
 			"",
 		},

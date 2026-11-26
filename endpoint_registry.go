@@ -353,7 +353,7 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 
 	// Skip well-known and admin paths — they have their own routes.
 	if path == oidfedconst.FederationSuffix ||
-		strings.HasPrefix(path, "/api/v1/admin") || strings.HasPrefix(path, "/api/v2/admin") {
+		strings.HasPrefix(path, "/api/v1/admin") || strings.HasPrefix(path, "/api/admin/v2") {
 		return ctx.Next()
 	}
 
