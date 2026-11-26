@@ -230,6 +230,11 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 	if props, _ := patchSubject["properties"].(map[string]any); props["expected_status"] == nil {
 		t.Error("PatchTrustMarkSubject must have expected_status")
 	}
+	if got := requestSchema(
+		pathOp(paths, "/api/admin/v2/trust-marks/issuance-spec/{trustMarkSpecID}/subjects/{trustMarkSubjectID}", "patch"),
+	); got != "PatchTrustMarkSubject" {
+		t.Errorf("subject PATCH requestBody = %q, want PatchTrustMarkSubject", got)
+	}
 }
 
 // pathOp returns the operation map for path+method, or nil.

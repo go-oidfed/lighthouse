@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -216,6 +217,75 @@ func (h *trustMarkSubjectHandlers) update(c fiber.Ctx) error {
 	return c.JSON(updated)
 }
 
+func (h *trustMarkSubjectHandlers) patch(c fiber.Ctx) error {
+	specID := c.Params("trustMarkSpecID")
+	subjectID := c.Params("trustMarkSubjectID")
+
+	// Merge-patch (RFC 7386): only fields present are changed; null removes a
+	// member (description, additional_claims). expected_status is only
+	// meaningful together with a status change (compare-and-swap).
+	var body struct {
+		Status           *model.Status   `json:"status"`
+		ExpectedStatus   *model.Status   `json:"expected_status"`
+		Description      json.RawMessage `json:"description"`
+		AdditionalClaims json.RawMessage `json:"additional_claims"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	if body.Status != nil && !body.Status.Valid() {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid status"))
+	}
+	if body.ExpectedStatus != nil {
+		if body.Status == nil {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("expected_status requires status"))
+		}
+		if !body.ExpectedStatus.Valid() {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid expected_status"))
+		}
+	}
+
+	existing, err := h.store.GetSubject(specID, subjectID)
+	if err != nil {
+		return h.handleError(c, err)
+	}
+	merged := &model.AddTrustMarkSubject{
+		EntityID:         existing.EntityID,
+		Status:           existing.Status,
+		Description:      existing.Description,
+		AdditionalClaims: existing.AdditionalClaims,
+	}
+	if body.Status != nil {
+		merged.Status = *body.Status
+		merged.ExpectedStatus = body.ExpectedStatus
+	}
+	if body.Description != nil {
+		var desc string
+		if string(body.Description) != "null" {
+			if err := json.Unmarshal(body.Description, &desc); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
+			}
+		}
+		merged.Description = desc
+	}
+	if body.AdditionalClaims != nil {
+		var claims map[string]any
+		if string(body.AdditionalClaims) != "null" {
+			if err := json.Unmarshal(body.AdditionalClaims, &claims); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid additional_claims"))
+			}
+		}
+		merged.AdditionalClaims = claims
+	}
+
+	updated, err := h.store.UpdateSubject(specID, subjectID, merged)
+	if err != nil {
+		return h.handleError(c, err)
+	}
+	h.invalidate(specID, updated.EntityID)
+	return c.JSON(updated)
+}
+
 func (h *trustMarkSubjectHandlers) delete(c fiber.Ctx) error {
 	specID := c.Params("trustMarkSpecID")
 	subjectID := c.Params("trustMarkSubjectID")
@@ -388,6 +458,7 @@ func registerTrustMarkIssuance(r fiber.Router, store model.TrustMarkSpecStore, c
 	r.Post(subjectBase, subjectH.create)
 	r.Get(subjectBase+"/:trustMarkSubjectID", subjectH.get)
 	r.Put(subjectBase+"/:trustMarkSubjectID", subjectH.update)
+	r.Patch(subjectBase+"/:trustMarkSubjectID", subjectH.patch)
 	r.Delete(subjectBase+"/:trustMarkSubjectID", subjectH.delete)
 	r.Put(subjectBase+"/:trustMarkSubjectID/status", subjectH.updateStatus)
 

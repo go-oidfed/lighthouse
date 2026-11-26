@@ -1703,3 +1703,165 @@ func TestTrustMarkSubjectStatusConcurrent(t *testing.T) {
 		}
 	}
 }
+
+// --- PATCH TrustMarkSubject (merge-patch) TESTS ---
+
+func TestTrustMarkSubjectPatch(t *testing.T) {
+	t.Parallel()
+
+	seed := func(t *testing.T, specType, entityID string) (*fiber.App, model.TrustMarkSpecStore, string, uint) {
+		t.Helper()
+		app, specStore := setupRealTrustMarkIssuanceApp(t)
+		if _, err := specStore.Create(&model.AddTrustMarkSpec{TrustMarkType: specType}); err != nil {
+			t.Fatalf("failed to seed spec: %v", err)
+		}
+		subject, err := specStore.CreateSubject(specType, &model.AddTrustMarkSubject{
+			EntityID: entityID, Status: model.StatusActive, Description: "orig",
+			AdditionalClaims: map[string]any{"level": "gold"},
+		})
+		if err != nil {
+			t.Fatalf("failed to seed subject: %v", err)
+		}
+		return app, specStore, specType, subject.ID
+	}
+
+	patchPath := func(specType string, subjectID uint) string {
+		return "/trust-marks/issuance-spec/" + specType + "/subjects/" + strconv.FormatUint(uint64(subjectID), 10)
+	}
+
+	t.Run(
+		"StatusCASMismatch409", func(t *testing.T) {
+			t.Parallel()
+			app, _, specType, subID := seed(t, "patch-409-spec", "https://patch-409.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID),
+				strings.NewReader(`{"status":"blocked","expected_status":"pending"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			assertErrorResponse(t, resp, body, http.StatusConflict, "invalid_request")
+		},
+	)
+
+	t.Run(
+		"StatusCASMatchWrites", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subID := seed(t, "patch-match-spec", "https://patch-match.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID),
+				strings.NewReader(`{"status":"blocked","expected_status":"active"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+
+			got, err := specStore.GetSubject(specType, strconv.FormatUint(uint64(subID), 10))
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if got.Status != model.StatusBlocked {
+				t.Errorf("status = %s, want blocked", got.Status)
+			}
+			if got.Description != "orig" {
+				t.Errorf("description must be untouched by a status-only patch, got %q", got.Description)
+			}
+		},
+	)
+
+	t.Run(
+		"ExpectedStatusWithoutStatusIsBadRequest", func(t *testing.T) {
+			t.Parallel()
+			app, _, specType, subID := seed(t, "patch-noexp-spec", "https://patch-noexp.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID), strings.NewReader(`{"expected_status":"active"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
+		},
+	)
+
+	t.Run(
+		"MergeDescriptionKeepsStatus", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subID := seed(t, "patch-desc-spec", "https://patch-desc.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID), strings.NewReader(`{"description":"renewed"}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+
+			got, err := specStore.GetSubject(specType, strconv.FormatUint(uint64(subID), 10))
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if got.Description != "renewed" {
+				t.Errorf("description = %q, want renewed", got.Description)
+			}
+			if got.Status != model.StatusActive {
+				t.Errorf("status must stay active, got %s", got.Status)
+			}
+		},
+	)
+
+	t.Run(
+		"NullRemovesDescription", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subID := seed(t, "patch-nulldesc-spec", "https://patch-nulldesc.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID), strings.NewReader(`{"description":null}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+
+			got, err := specStore.GetSubject(specType, strconv.FormatUint(uint64(subID), 10))
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if got.Description != "" {
+				t.Errorf("description = %q, want empty (removed)", got.Description)
+			}
+		},
+	)
+
+	t.Run(
+		"MergeAdditionalClaimsNullRemoves", func(t *testing.T) {
+			t.Parallel()
+			app, specStore, specType, subID := seed(t, "patch-claims-spec", "https://patch-claims.example.org")
+			req := httptest.NewRequest(
+				"PATCH", patchPath(specType, subID), strings.NewReader(`{"additional_claims":{"tier":"premium"}}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body := doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+
+			got, err := specStore.GetSubject(specType, strconv.FormatUint(uint64(subID), 10))
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			// additional_claims is replaced wholesale (RFC 7386 arrays/objects).
+			if got.AdditionalClaims["level"] != nil {
+				t.Errorf("merged claims replaced level, got %v", got.AdditionalClaims)
+			}
+			if got.AdditionalClaims["tier"] != "premium" {
+				t.Errorf("additional_claims.tier = %v, want premium", got.AdditionalClaims["tier"])
+			}
+
+			req = httptest.NewRequest(
+				"PATCH", patchPath(specType, subID), strings.NewReader(`{"additional_claims":null}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			resp, body = doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+			got, err = specStore.GetSubject(specType, strconv.FormatUint(uint64(subID), 10))
+			if err != nil {
+				t.Fatalf("failed to get subject: %v", err)
+			}
+			if len(got.AdditionalClaims) != 0 {
+				t.Errorf("additional_claims = %v, want empty (removed)", got.AdditionalClaims)
+			}
+		},
+	)
+}
