@@ -79,6 +79,42 @@ func (h *subordinateConstraintsHandlers) putAll(c fiber.Ctx) error {
 	return c.JSON(body)
 }
 
+// patchAll partially updates the subordinate-specific constraints
+// (merge-patch): only fields in the body change; a null value clears a
+// constraint.
+func (h *subordinateConstraintsHandlers) patchAll(c fiber.Ctx) error {
+	id := c.Params("subordinateID")
+	patch, err := validMergePatchBody(c.Body())
+	if err != nil {
+		return writeBadBody(c)
+	}
+	var result *oidfed.ConstraintSpecification
+	err = h.storages.InTransaction(
+		func(tx *model.Backends) error {
+			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
+			if err != nil {
+				return err
+			}
+			merged, err := mergePatchObject(info.Constraints, patch)
+			if err != nil {
+				return err
+			}
+			info.Constraints = merged
+			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
+				return err
+			}
+			result = merged
+			return RecordEvent(
+				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)),
+			)
+		},
+	)
+	if err != nil {
+		return handleTxError(c, err)
+	}
+	return c.JSON(result)
+}
+
 func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 	var result *oidfed.ConstraintSpecification
@@ -446,6 +482,27 @@ func (h *generalConstraintsHandlers) putAll(c fiber.Ctx) error {
 	return c.JSON(body)
 }
 
+// patchAll partially updates the general constraints (merge-patch): only
+// fields in the body change; a null value clears a constraint.
+func (h *generalConstraintsHandlers) patchAll(c fiber.Ctx) error {
+	patch, err := validMergePatchBody(c.Body())
+	if err != nil {
+		return writeBadBody(c)
+	}
+	cur, _, err := h.store.load()
+	if err != nil {
+		return writeServerError(c, err)
+	}
+	merged, err := mergePatchObject(cur, patch)
+	if err != nil {
+		return writeServerError(c, err)
+	}
+	if err := h.store.save(merged); err != nil {
+		return writeServerError(c, err)
+	}
+	return c.JSON(merged)
+}
+
 func (h *generalConstraintsHandlers) getAllowedEntityTypes(c fiber.Ctx) error {
 	cs, found, err := h.store.load()
 	if err != nil {
@@ -631,6 +688,7 @@ func registerSubordinateConstraints(r fiber.Router, storages model.Backends) {
 
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
+	withCacheWipe.Patch("/", h.patchAll)
 	withCacheWipe.Post("/", h.postAll)
 	withCacheWipe.Delete("/", h.deleteAll)
 
@@ -658,6 +716,7 @@ func registerGeneralConstraints(r fiber.Router, kv model.KeyValueStore) {
 
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
+	withCacheWipe.Patch("/", h.patchAll)
 
 	g.Get("/allowed-entity-types", h.getAllowedEntityTypes)
 	withCacheWipe.Put("/allowed-entity-types", h.putAllowedEntityTypes)

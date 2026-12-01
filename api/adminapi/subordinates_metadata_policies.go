@@ -66,6 +66,28 @@ func (h *generalPolicyHandlers) putAll(c fiber.Ctx) error {
 	return c.JSON(mp)
 }
 
+// patchAll partially updates the general metadata policies (merge-patch): only
+// entity types in the body change, their claim entries merge recursively, and
+// setting an entity type to null deletes its policies.
+func (h *generalPolicyHandlers) patchAll(c fiber.Ctx) error {
+	patch, err := validMergePatchBody(c.Body())
+	if err != nil {
+		return writeBadBody(c)
+	}
+	cur, _, err := h.store.load()
+	if err != nil {
+		return writeServerError(c, err)
+	}
+	merged, err := mergePatchObject(cur, patch)
+	if err != nil {
+		return writeServerError(c, err)
+	}
+	if err := h.store.save(merged); err != nil {
+		return writeServerError(c, err)
+	}
+	return c.JSON(merged)
+}
+
 func (h *generalPolicyHandlers) getEntityType(c fiber.Ctx) error {
 	et := c.Params("entityType")
 	mp, found, err := h.store.load()
@@ -326,6 +348,42 @@ func (h *subordinatePolicyHandlers) putAll(c fiber.Ctx) error {
 		return handleTxError(c, err)
 	}
 	return c.JSON(body)
+}
+
+// patchAll partially updates the subordinate-specific metadata policies
+// (merge-patch): only entity types in the body change, their claim entries
+// merge recursively, and setting an entity type to null deletes its policies.
+func (h *subordinatePolicyHandlers) patchAll(c fiber.Ctx) error {
+	id := c.Params("subordinateID")
+	patch, err := validMergePatchBody(c.Body())
+	if err != nil {
+		return writeBadBody(c)
+	}
+	var result *oidfed.MetadataPolicies
+	err = h.storages.InTransaction(
+		func(tx *model.Backends) error {
+			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
+			if err != nil {
+				return err
+			}
+			merged, err := mergePatchObject(info.MetadataPolicy, patch)
+			if err != nil {
+				return err
+			}
+			info.MetadataPolicy = merged
+			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
+				return err
+			}
+			result = merged
+			return RecordEvent(
+				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithActor(GetActor(c)),
+			)
+		},
+	)
+	if err != nil {
+		return handleTxError(c, err)
+	}
+	return c.JSON(result)
 }
 
 func (h *subordinatePolicyHandlers) postAll(c fiber.Ctx) error {
@@ -866,6 +924,7 @@ func registerGeneralMetadataPolicies(r fiber.Router, basePath string, kv model.K
 
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
+	withCacheWipe.Patch("/", h.patchAll)
 
 	g.Get("/:entityType", h.getEntityType)
 	withCacheWipe.Put("/:entityType", h.putEntityType)
@@ -892,6 +951,7 @@ func registerSubordinateMetadataPolicies(r fiber.Router, basePath string, storag
 
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
+	withCacheWipe.Patch("/", h.patchAll)
 	withCacheWipe.Post("/", h.postAll)
 	withCacheWipe.Delete("/", h.deleteAll)
 

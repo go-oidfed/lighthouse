@@ -10,11 +10,27 @@ package adminapi
 // directly because fiber's binder ignores json.RawMessage fields.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
+
+// validMergePatchBody returns the raw patch bytes after verifying the body is a
+// JSON object — the RFC 7386 merge-patch target. Scalar/array/empty bodies are
+// rejected.
+func validMergePatchBody(b []byte) ([]byte, error) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil, errors.New("empty merge-patch body")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
 
 // patchJSONValue captures a JSON value that may be null: Set reports whether
 // the key was present, Null reports an explicit JSON null, and Raw holds the
@@ -199,4 +215,35 @@ func mergeJSONMaps(base, patch map[string]any) map[string]any {
 		base[k] = v
 	}
 	return base
+}
+
+// mergePatchObject applies an RFC 7386 merge patch (raw JSON bytes) onto the
+// current value cur, returning its JSON-marshaled result as a new T. A nil cur
+// is treated as an empty object. A non-object/scalar patch returns an error.
+// Works for any JSON round-trippable type (constraints, metadata policies,
+// metadata).
+func mergePatchObject[T any](cur *T, patch []byte) (*T, error) {
+	curMap := map[string]any{}
+	if cur != nil {
+		b, err := json.Marshal(cur)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(b, &curMap); err != nil {
+			return nil, err
+		}
+	}
+	var patchMap map[string]any
+	if err := json.Unmarshal(patch, &patchMap); err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(mergeJSONMaps(curMap, patchMap))
+	if err != nil {
+		return nil, err
+	}
+	var res T
+	if err := json.Unmarshal(out, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }

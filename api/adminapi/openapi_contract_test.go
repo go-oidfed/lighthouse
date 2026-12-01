@@ -239,11 +239,16 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 	// 2b merge-patch routes: each must declare its Patch* request schema and
 	// the schemas must resolve.
 	patchBodies := map[string]string{
-		"/api/admin/v2/trust-anchors/{id}":                  "PatchTrustAnchor",
-		"/api/admin/v2/trust-marks/types/{trustMarkTypeID}": "PatchTrustMarkType",
-		"/api/admin/v2/trust-marks/owners/{ownerID}":        "PatchTrustMarkOwner",
-		"/api/admin/v2/trust-marks/issuers/{issuerID}":      "PatchTrustMarkIssuer",
-		"/api/admin/v2/federation-endpoints/{type}":         "PatchFederationEndpoint",
+		"/api/admin/v2/trust-anchors/{id}":                           "PatchTrustAnchor",
+		"/api/admin/v2/trust-marks/types/{trustMarkTypeID}":          "PatchTrustMarkType",
+		"/api/admin/v2/trust-marks/owners/{ownerID}":                 "PatchTrustMarkOwner",
+		"/api/admin/v2/trust-marks/issuers/{issuerID}":               "PatchTrustMarkIssuer",
+		"/api/admin/v2/federation-endpoints/{type}":                  "PatchFederationEndpoint",
+		"/api/admin/v2/subordinates/constraints":                     "PatchConstraints",
+		"/api/admin/v2/subordinates/{subordinateID}/constraints":     "PatchConstraints",
+		"/api/admin/v2/subordinates/metadata-policy":                 "PatchMetadataPolicy",
+		"/api/admin/v2/subordinates/{subordinateID}/metadata-policy": "PatchMetadataPolicy",
+		"/api/admin/v2/subordinates/{subordinateID}/metadata":        "Metadata",
 	}
 	for p, want := range patchBodies {
 		if got := requestSchema(pathOp(paths, p, "patch")); got != want {

@@ -25,6 +25,9 @@ func registerSubordinateMetadata(
 	// PUT / - Replace full subordinate-specific metadata (transactional)
 	withCacheWipe.Put("/", handlePutSubordinateMetadata(storages))
 
+	// PATCH / - Partially update subordinate-specific metadata (merge-patch)
+	withCacheWipe.Patch("/", handlePatchSubordinateMetadata(storages))
+
 	// Entity type endpoints
 	g.Get("/:entityType", handleGetSubordinateMetadataEntityType(storages.Subordinates))
 	withCacheWipe.Put("/:entityType", handlePutSubordinateMetadataEntityType(storages))
@@ -81,6 +84,49 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 				}
 				result = &body
 				return nil
+			},
+		)
+
+		if err != nil {
+			if _, ok := errors.AsType[model.NotFoundError](err); ok {
+				return writeNotFound(c, err.Error())
+			}
+			return writeServerError(c, err)
+		}
+		return c.JSON(result)
+	}
+}
+
+// handlePatchSubordinateMetadata partially updates the subordinate-specific
+// metadata (merge-patch): only entity types in the body change and null
+// removes an entity type's metadata.
+func handlePatchSubordinateMetadata(storages model.Backends) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id := c.Params("subordinateID")
+		patch, err := validMergePatchBody(c.Body())
+		if err != nil {
+			return writeBadBody(c)
+		}
+
+		var result *oidfed.Metadata
+		err = storages.InTransaction(
+			func(tx *model.Backends) error {
+				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
+				if err != nil {
+					return err
+				}
+				merged, err := mergePatchObject(info.Metadata, patch)
+				if err != nil {
+					return err
+				}
+				info.Metadata = merged
+				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
+					return err
+				}
+				result = merged
+				return RecordEvent(
+					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithActor(GetActor(c)),
+				)
 			},
 		)
 
