@@ -77,7 +77,7 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 					return err
 				}
 				// Record metadata update event within transaction
-				if err := RecordEvent(
+				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithActor(GetActor(c)),
 				); err != nil {
 					return err
@@ -124,7 +124,7 @@ func handlePatchSubordinateMetadata(storages model.Backends) fiber.Handler {
 					return err
 				}
 				result = merged
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithActor(GetActor(c)),
 				)
 			},
@@ -183,7 +183,7 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 					return err
 				}
 				// Record metadata update event within transaction
-				if err := RecordEvent(
+				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage("entity type: "+et),
 					WithActor(GetActor(c)),
 				); err != nil {
@@ -237,7 +237,7 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 					return err
 				}
 				// Record metadata update event within transaction
-				if err := RecordEvent(
+				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage("entity type: "+et),
 					WithActor(GetActor(c)),
 				); err != nil {
@@ -284,7 +284,7 @@ func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Ha
 					return err
 				}
 				// Record metadata deleted event within transaction
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataDeleted, WithMessage("entity type: "+et),
 					WithActor(GetActor(c)),
 				)
@@ -361,7 +361,7 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 					return err
 				}
 				// Record metadata update event within transaction
-				if err := RecordEvent(
+				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage(et+"."+claim),
 					WithActor(GetActor(c)),
 				); err != nil {
@@ -417,7 +417,7 @@ func handleDeleteSubordinateMetadataClaim(storages model.Backends) fiber.Handler
 					return err
 				}
 				// Record metadata deleted event within transaction
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataDeleted, WithMessage(et+"."+claim),
 					WithActor(GetActor(c)),
 				)

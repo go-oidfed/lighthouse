@@ -106,7 +106,7 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents,
 				stored.ID,
 				model.EventTypeCreated,
@@ -173,7 +173,7 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 			if err = tx.Subordinates.Update(existing.EntityID, *existing); err != nil {
 				return err
 			}
-			if err = RecordEvent(
+			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents, existing.ID, model.EventTypeUpdated, WithStatus(existing.Status),
 				WithActor(GetActor(c)),
 			); err != nil {
@@ -232,7 +232,7 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 			if err = tx.Subordinates.Update(existing.EntityID, *existing); err != nil {
 				return err
 			}
-			if err = RecordEvent(
+			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents, existing.ID, model.EventTypeUpdated, WithStatus(existing.Status),
 				WithActor(GetActor(c)),
 			); err != nil {
@@ -363,7 +363,7 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 				return model.NotFoundError("subordinate not found")
 			}
 
-			if err = RecordEvent(
+			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents,
 				info.ID,
 				model.EventTypeStatusUpdated,

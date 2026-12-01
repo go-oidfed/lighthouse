@@ -70,7 +70,7 @@ func (h *subordinateConstraintsHandlers) putAll(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
-			return RecordEvent(tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)))
+			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)))
 		},
 	)
 	if err != nil {
@@ -104,7 +104,7 @@ func (h *subordinateConstraintsHandlers) patchAll(c fiber.Ctx) error {
 				return err
 			}
 			result = merged
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)),
 			)
 		},
@@ -139,7 +139,7 @@ func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 				return err
 			}
 			result = info.Constraints
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("copied from general"),
 				WithActor(GetActor(c)),
 			)
@@ -164,7 +164,7 @@ func (h *subordinateConstraintsHandlers) deleteAll(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
-			return RecordEvent(tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithActor(GetActor(c)))
+			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithActor(GetActor(c)))
 		},
 	)
 	if err != nil {
@@ -210,7 +210,7 @@ func (h *subordinateConstraintsHandlers) putMaxPathLength(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("max_path_length"),
 				WithActor(GetActor(c)),
 			)
@@ -236,7 +236,7 @@ func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error 
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("max_path_length"),
 					WithActor(GetActor(c)),
 				)
@@ -281,7 +281,7 @@ func (h *subordinateConstraintsHandlers) putNamingConstraints(c fiber.Ctx) error
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("naming_constraints"),
 				WithActor(GetActor(c)),
 			)
@@ -307,7 +307,7 @@ func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) er
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("naming_constraints"),
 					WithActor(GetActor(c)),
 				)
@@ -354,7 +354,7 @@ func (h *subordinateConstraintsHandlers) putAllowedEntityTypes(c fiber.Ctx) erro
 				return err
 			}
 			result = info.Constraints.AllowedEntityTypes
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)
@@ -392,7 +392,7 @@ func (h *subordinateConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) err
 				return err
 			}
 			result = info.Constraints.AllowedEntityTypes
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)
@@ -437,7 +437,7 @@ func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) er
 				return err
 			}
 			result = info.Constraints.AllowedEntityTypes
-			return RecordEvent(
+			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)

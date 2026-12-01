@@ -77,7 +77,7 @@ func handlePutSubordinateAdditionalClaims(storages model.Backends) fiber.Handler
 					return err
 				}
 				result = claims
-				return RecordEvent(tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithActor(GetActor(c)))
+				return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithActor(GetActor(c)))
 			},
 		)
 		if err != nil {
@@ -112,7 +112,7 @@ func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler
 					return err
 				}
 				result = claim
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithMessage("claim: "+req.Claim),
 					WithActor(GetActor(c)),
 				)
@@ -172,7 +172,7 @@ func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 					return err
 				}
 				result = claim
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithMessage("claim: "+req.Claim),
 					WithActor(GetActor(c)),
 				)
@@ -207,7 +207,7 @@ func handleDeleteSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 				if err := tx.Subordinates.DeleteAdditionalClaim(subID, claimID); err != nil {
 					return err
 				}
-				return RecordEvent(
+				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimDeleted, WithMessage("claim ID: "+claimID),
 					WithActor(GetActor(c)),
 				)

@@ -201,6 +201,9 @@ func registerAPI(
 	}
 	r.Use(actorMiddleware(actorCfg))
 
+	// Audit message header intake (validates X-Audit-Message on mutations).
+	r.Use(auditMessageMiddleware())
+
 	// Entity Configuration
 	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
 	// Authority Hints
