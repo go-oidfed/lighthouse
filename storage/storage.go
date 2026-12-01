@@ -306,12 +306,12 @@ func (s *TrustMarkTypesStorage) findTypeByIdent(ident string) (*model.TrustMarkT
 	var item model.TrustMarkType
 	// Try numeric ID
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
-		if tx := s.db.First(&item, uint(id)); tx.Error == nil {
+		if tx := s.db.Preload("Issuers").Preload("Owner").First(&item, uint(id)); tx.Error == nil {
 			return &item, nil
 		}
 	}
 	// Fallback to trust_mark_type match
-	if err := s.db.Where("trust_mark_type = ?", ident).First(&item).Error; err != nil {
+	if err := s.db.Preload("Issuers").Preload("Owner").Where("trust_mark_type = ?", ident).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, model.NotFoundError("trust mark type not found")
 		}
@@ -322,7 +322,7 @@ func (s *TrustMarkTypesStorage) findTypeByIdent(ident string) (*model.TrustMarkT
 
 func (s *TrustMarkTypesStorage) List() ([]model.TrustMarkType, error) {
 	var items []model.TrustMarkType
-	if err := s.db.Find(&items).Error; err != nil {
+	if err := s.db.Preload("Issuers").Preload("Owner").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_types: list failed")
 	}
 	return items, nil
@@ -730,6 +730,11 @@ func (s *TrustMarkOwnersStorage) List() ([]model.TrustMarkOwner, error) {
 	if err := s.db.Preload("JWKS").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_owners: list failed")
 	}
+	for i := range items {
+		if err := s.loadOwnerTypes(&items[i]); err != nil {
+			return nil, err
+		}
+	}
 	return items, nil
 }
 
@@ -766,6 +771,9 @@ func (s *TrustMarkOwnersStorage) findByIdent(ident string) (*model.TrustMarkOwne
 	var item model.TrustMarkOwner
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
 		if tx := s.db.Preload("JWKS").First(&item, uint(id)); tx.Error == nil {
+			if err := s.loadOwnerTypes(&item); err != nil {
+				return nil, err
+			}
 			return &item, nil
 		}
 	}
@@ -775,7 +783,22 @@ func (s *TrustMarkOwnersStorage) findByIdent(ident string) (*model.TrustMarkOwne
 		}
 		return nil, errors.Wrap(err, "trust_mark_owners: get failed")
 	}
+	if err := s.loadOwnerTypes(&item); err != nil {
+		return nil, err
+	}
 	return &item, nil
+}
+
+// loadOwnerTypes loads the trust mark types an owner owns (TrustMarkType rows
+// with owner_id = item.ID) into the non-persisted Types field, so owner
+// responses carry trust_mark_types.
+func (s *TrustMarkOwnersStorage) loadOwnerTypes(item *model.TrustMarkOwner) error {
+	var types []model.TrustMarkType
+	if err := s.db.Where("owner_id = ?", item.ID).Find(&types).Error; err != nil {
+		return errors.Wrap(err, "trust_mark_owners: load types failed")
+	}
+	item.Types = types
+	return nil
 }
 
 func (s *TrustMarkOwnersStorage) Get(ident string) (*model.TrustMarkOwner, error) {
@@ -794,6 +817,41 @@ func (s *TrustMarkOwnersStorage) Update(ident string, req model.AddTrustMarkOwne
 			return nil, model.AlreadyExistsError("trust mark owner already exists")
 		}
 		return nil, errors.Wrap(err, "trust_mark_owners: update failed")
+	}
+	return item, nil
+}
+
+// Patch partially updates a TrustMarkOwner (merge-patch): only provided
+// fields change. Identity (entity_id) cannot be changed via PATCH.
+func (s *TrustMarkOwnersStorage) Patch(ident string, req model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if req.Description != nil {
+		item.Description = *req.Description
+	}
+	if req.JWKS != nil {
+		if req.JWKS.IsEmpty() {
+			// merge-patch null clears: delete the associated JWKS row and
+			// detach. The FK on owners.jwks_id is RESTRICT, so detach first.
+			if item.JWKSID != 0 {
+				oldID := item.JWKSID
+				item.JWKSID = 0
+				item.JWKS = model.JWKS{}
+				if err := s.db.Save(item).Error; err != nil {
+					return nil, errors.Wrap(err, "trust_mark_owners: detach jwks failed")
+				}
+				if err := s.db.Unscoped().Delete(&model.JWKS{}, oldID).Error; err != nil {
+					return nil, errors.Wrap(err, "trust_mark_owners: delete jwks failed")
+				}
+			}
+		} else {
+			item.JWKS = *req.JWKS
+		}
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		return nil, errors.Wrap(err, "trust_mark_owners: patch failed")
 	}
 	return item, nil
 }
@@ -887,7 +945,7 @@ type TrustMarkIssuersStorage struct {
 
 func (s *TrustMarkIssuersStorage) List() ([]model.TrustMarkIssuer, error) {
 	var items []model.TrustMarkIssuer
-	if err := s.db.Find(&items).Error; err != nil {
+	if err := s.db.Preload("Types").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_issuers: list failed")
 	}
 	return items, nil
@@ -929,11 +987,11 @@ func (s *TrustMarkIssuersStorage) Create(req model.AddTrustMarkIssuer) (*model.T
 func (s *TrustMarkIssuersStorage) findByIdent(ident string) (*model.TrustMarkIssuer, error) {
 	var item model.TrustMarkIssuer
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
-		if tx := s.db.First(&item, uint(id)); tx.Error == nil {
+		if tx := s.db.Preload("Types").First(&item, uint(id)); tx.Error == nil {
 			return &item, nil
 		}
 	}
-	if err := s.db.Where("issuer = ?", ident).First(&item).Error; err != nil {
+	if err := s.db.Preload("Types").Where("issuer = ?", ident).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, model.NotFoundError("trust mark issuer not found")
 		}
@@ -961,6 +1019,22 @@ func (s *TrustMarkIssuersStorage) Update(ident string, req model.AddTrustMarkIss
 			return nil, model.AlreadyExistsError("trust mark issuer already exists")
 		}
 		return nil, errors.Wrap(err, "trust_mark_issuers: update failed")
+	}
+	return item, nil
+}
+
+// Patch partially updates a TrustMarkIssuer (merge-patch): only provided
+// fields change. Identity (issuer) cannot be changed via PATCH.
+func (s *TrustMarkIssuersStorage) Patch(ident string, req model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if req.Description != nil {
+		item.Description = *req.Description
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		return nil, errors.Wrap(err, "trust_mark_issuers: patch failed")
 	}
 	return item, nil
 }

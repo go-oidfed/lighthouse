@@ -21,6 +21,7 @@ type mockTrustMarkOwnersStore struct {
 	createFn     func(owner model.AddTrustMarkOwner) (*model.TrustMarkOwner, error)
 	getFn        func(id string) (*model.TrustMarkOwner, error)
 	updateFn     func(id string, owner model.AddTrustMarkOwner) (*model.TrustMarkOwner, error)
+	patchFn      func(id string, owner model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error)
 	deleteFn     func(id string) error
 	typesFn      func(id string) ([]uint, error)
 	setTypesFn   func(id string, typeIdents []string) ([]uint, error)
@@ -51,6 +52,12 @@ func (m *mockTrustMarkOwnersStore) Update(id string, owner model.AddTrustMarkOwn
 		return m.updateFn(id, owner)
 	}
 	return &model.TrustMarkOwner{EntityID: owner.EntityID}, nil
+}
+func (m *mockTrustMarkOwnersStore) Patch(id string, owner model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error) {
+	if m.patchFn != nil {
+		return m.patchFn(id, owner)
+	}
+	return &model.TrustMarkOwner{}, nil
 }
 func (m *mockTrustMarkOwnersStore) Delete(id string) error {
 	if m.deleteFn != nil {
@@ -101,6 +108,7 @@ type mockTrustMarkIssuersStore struct {
 	createFn     func(issuer model.AddTrustMarkIssuer) (*model.TrustMarkIssuer, error)
 	getFn        func(id string) (*model.TrustMarkIssuer, error)
 	updateFn     func(id string, issuer model.AddTrustMarkIssuer) (*model.TrustMarkIssuer, error)
+	patchFn      func(id string, issuer model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error)
 	deleteFn     func(id string) error
 	typesFn      func(id string) ([]uint, error)
 	setTypesFn   func(id string, typeIdents []string) ([]uint, error)
@@ -131,6 +139,12 @@ func (m *mockTrustMarkIssuersStore) Update(id string, issuer model.AddTrustMarkI
 		return m.updateFn(id, issuer)
 	}
 	return &model.TrustMarkIssuer{Issuer: issuer.Issuer}, nil
+}
+func (m *mockTrustMarkIssuersStore) Patch(id string, issuer model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error) {
+	if m.patchFn != nil {
+		return m.patchFn(id, issuer)
+	}
+	return &model.TrustMarkIssuer{}, nil
 }
 func (m *mockTrustMarkIssuersStore) Delete(id string) error {
 	if m.deleteFn != nil {
@@ -1209,4 +1223,112 @@ func TestGlobalTrustMarkIssuersHandlers_TypesDelete(t *testing.T) {
 
 		assertErrorResponse(t, resp, body, http.StatusInternalServerError, "server_error")
 	})
+}
+
+// TestTrustMarkOwnersHandlers_Patch verifies PATCH partially updates an owner
+// (merge-patch): description and jwks are passed to storage, trust_mark_types
+// is applied via SetTypes, and the merged owner is returned.
+func TestTrustMarkOwnersHandlers_Patch(t *testing.T) {
+	t.Parallel()
+	var gotPatch model.PatchTrustMarkOwner
+	var gotTypes []string
+	mockStore := &mockTrustMarkOwnersStore{
+		patchFn: func(_ string, owner model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error) {
+			gotPatch = owner
+			return &model.TrustMarkOwner{EntityID: "kept"}, nil
+		},
+		setTypesFn: func(_ string, typeIdents []string) ([]uint, error) {
+			gotTypes = typeIdents
+			return []uint{1}, nil
+		},
+	}
+	app := setupTrustMarkOwnersApp(t, mockStore, nil)
+
+	req := httptest.NewRequest("PATCH", "/trust-marks/owners/1", strings.NewReader(`{"description":"d1","trust_mark_types":["t1"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if gotPatch.Description == nil || *gotPatch.Description != "d1" {
+		t.Errorf("patch description not forwarded, got %v", gotPatch.Description)
+	}
+	if len(gotTypes) != 1 || gotTypes[0] != "t1" {
+		t.Errorf("trust_mark_types not forwarded, got %v", gotTypes)
+	}
+	if !strings.Contains(string(respBody), "kept") {
+		t.Errorf("response must carry the patched owner, got %s", respBody)
+	}
+
+	// null clears description and jwks (merge-patch): description resolves to
+	// empty string, jwks to an empty (clear) JWKS.
+	req = httptest.NewRequest("PATCH", "/trust-marks/owners/1", strings.NewReader(`{"description":null,"jwks":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if gotPatch.Description == nil || *gotPatch.Description != "" {
+		t.Errorf("null description must resolve to empty string, got %v", gotPatch.Description)
+	}
+	if gotPatch.JWKS == nil || !gotPatch.JWKS.IsEmpty() {
+		t.Errorf("null jwks must resolve to an empty (clear) JWKS, got %+v", gotPatch.JWKS)
+	}
+
+	// PATCH on a missing owner → 404.
+	mockStore.patchFn = func(_ string, _ model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error) {
+		return nil, model.NotFoundError("not found")
+	}
+	req = httptest.NewRequest("PATCH", "/trust-marks/owners/1", strings.NewReader(`{"description":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	assertErrorResponse(t, resp, respBody, http.StatusNotFound, "not_found")
+}
+
+// TestTrustMarkIssuersHandlers_Patch verifies PATCH partially updates a global
+// issuer (merge-patch): description is passed to storage stub and
+// trust_mark_types is applied via SetTypes.
+func TestTrustMarkIssuersHandlers_Patch(t *testing.T) {
+	t.Parallel()
+	var gotPatch model.PatchTrustMarkIssuer
+	var gotTypes []string
+	mockStore := &mockTrustMarkIssuersStore{
+		patchFn: func(_ string, issuer model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error) {
+			gotPatch = issuer
+			return &model.TrustMarkIssuer{Issuer: "kept"}, nil
+		},
+		setTypesFn: func(_ string, typeIdents []string) ([]uint, error) {
+			gotTypes = typeIdents
+			return []uint{1}, nil
+		},
+	}
+	app := setupTrustMarkIssuersApp(t, mockStore, nil)
+
+	req := httptest.NewRequest("PATCH", "/trust-marks/issuers/1", strings.NewReader(`{"description":"d1","trust_mark_types":["t1"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if gotPatch.Description == nil || *gotPatch.Description != "d1" {
+		t.Errorf("patch description not forwarded, got %v", gotPatch.Description)
+	}
+	if len(gotTypes) != 1 || gotTypes[0] != "t1" {
+		t.Errorf("trust_mark_types not forwarded, got %v", gotTypes)
+	}
+	if !strings.Contains(string(respBody), "kept") {
+		t.Errorf("response must carry the patched issuer, got %s", respBody)
+	}
+
+	// null clears the description (merge-patch): resolved to empty string.
+	req = httptest.NewRequest("PATCH", "/trust-marks/issuers/1", strings.NewReader(`{"description":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if gotPatch.Description == nil || *gotPatch.Description != "" {
+		t.Errorf("null must resolve to empty description, got %v", gotPatch.Description)
+	}
+
+	// PATCH on a missing issuer → 404.
+	mockStore.patchFn = func(_ string, _ model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error) {
+		return nil, model.NotFoundError("not found")
+	}
+	req = httptest.NewRequest("PATCH", "/trust-marks/issuers/1", strings.NewReader(`{"description":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	assertErrorResponse(t, resp, respBody, http.StatusNotFound, "not_found")
 }

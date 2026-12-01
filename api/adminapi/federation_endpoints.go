@@ -124,6 +124,94 @@ func (h *federationEndpointsHandlers) delete(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// patchFederationEndpointBody is the merge-patch (RFC 7386) body.
+type patchFederationEndpointBody struct {
+	Path             patchJSONValue `json:"path"`
+	URL              patchJSONValue `json:"url"`
+	AuthEnabled      *bool          `json:"auth_enabled"`
+	Config           patchJSONValue `json:"config"`
+	AuthTrustAnchors patchJSONValue `json:"auth_trust_anchors"`
+}
+
+// patch partially updates a federation endpoint (merge-patch): only provided
+// fields change. config is merged into the existing JSON blob (nested objects
+// merge, leaves are replaced, null removes a key); a null path/url clears it;
+// a null auth_trust_anchors clears the list.
+func (h *federationEndpointsHandlers) patch(c fiber.Ctx) error {
+	t := model.FederationEndpointType(c.Params("type"))
+	if !model.IsValidFederationEndpointType(t) {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
+	}
+	var pb patchFederationEndpointBody
+	if err := json.Unmarshal(c.Body(), &pb); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	existing, err := h.store.GetByType(t)
+	if err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("federation endpoint not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+
+	merged, err := mergeEndpointPatch(existing, pb)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+	}
+
+	item, err := h.store.Update(t, merged)
+	if err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("federation endpoint not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	h.reloadEndpoints()
+	return c.JSON(item)
+}
+
+// mergeEndpointPatch applies the provided patch fields onto the existing
+// endpoint. Fields absent from the patch keep their current value; an explicit
+// null clears path/url/config/auth_trust_anchors. A non-nil error is safe to
+// surface verbatim as a 400 invalid_request description.
+func mergeEndpointPatch(existing *model.FederationEndpoint, pb patchFederationEndpointBody) (model.AddFederationEndpoint, error) {
+	merged := model.AddFederationEndpoint{
+		Type:        existing.Type,
+		Path:        existing.Path,
+		URL:         existing.URL,
+		AuthEnabled: existing.AuthEnabled,
+		Config:      existing.Config,
+	}
+	for _, ta := range existing.AuthTrustAnchors {
+		merged.AuthTrustAnchors = append(merged.AuthTrustAnchors, ta.EntityID)
+	}
+
+	if v, apply, err := patchResolveNullableString(pb.Path, "path"); err != nil {
+		return model.AddFederationEndpoint{}, err
+	} else if apply {
+		merged.Path = v
+	}
+	if v, apply, err := patchResolveNullableString(pb.URL, "url"); err != nil {
+		return model.AddFederationEndpoint{}, err
+	} else if apply {
+		merged.URL = v
+	}
+	if pb.AuthEnabled != nil {
+		merged.AuthEnabled = *pb.AuthEnabled
+	}
+	if v, apply, err := patchResolveConfig(existing.Config, pb.Config); err != nil {
+		return model.AddFederationEndpoint{}, err
+	} else if apply {
+		merged.Config = v
+	}
+	if v, apply, err := patchResolveStringSlice(pb.AuthTrustAnchors, "auth_trust_anchors"); err != nil {
+		return model.AddFederationEndpoint{}, err
+	} else if apply {
+		merged.AuthTrustAnchors = v
+	}
+	return merged, nil
+}
+
 func (h *federationEndpointsHandlers) setAuthTrustAnchors(c fiber.Ctx) error {
 	t := model.FederationEndpointType(c.Params("type"))
 	if !model.IsValidFederationEndpointType(t) {
@@ -170,6 +258,7 @@ func registerFederationEndpoints(r fiber.Router, store model.FederationEndpointS
 	g.Post("/", h.create)
 	g.Get("/:type", h.getByType)
 	g.Put("/:type", h.update)
+	g.Patch("/:type", h.patch)
 	g.Delete("/:type", h.delete)
 	g.Put("/:type/auth-trust-anchors", h.setAuthTrustAnchors)
 }

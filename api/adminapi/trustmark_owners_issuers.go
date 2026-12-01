@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -68,6 +69,42 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 			return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest("owner already exists"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	return c.JSON(item)
+}
+
+func (h *trustMarkOwnersHandlers) patch(c fiber.Ctx) error {
+	ownerID := c.Params("ownerID")
+	var pb struct {
+		Description    patchJSONValue `json:"description"`
+		JWKS           patchJSONValue `json:"jwks"`
+		TrustMarkTypes *[]string      `json:"trust_mark_types"`
+	}
+	if err := json.Unmarshal(c.Body(), &pb); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	desc, err := patchResolveString(pb.Description)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
+	}
+	jwks, err := patchResolveJWKS(pb.JWKS)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
+	}
+	var item *model.TrustMarkOwner
+	item, err = h.owners.Patch(
+		ownerID, model.PatchTrustMarkOwner{Description: desc, JWKS: jwks},
+	)
+	if err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	if pb.TrustMarkTypes != nil {
+		if _, err := h.owners.SetTypes(ownerID, *pb.TrustMarkTypes); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+		}
 	}
 	return c.JSON(item)
 }
@@ -216,6 +253,34 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 	return c.JSON(item)
 }
 
+func (h *globalTrustMarkIssuersHandlers) patch(c fiber.Ctx) error {
+	issuerID := c.Params("issuerID")
+	var pb struct {
+		Description    patchJSONValue `json:"description"`
+		TrustMarkTypes *[]string      `json:"trust_mark_types"`
+	}
+	if err := json.Unmarshal(c.Body(), &pb); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	desc, err := patchResolveString(pb.Description)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
+	}
+	item, err := h.issuers.Patch(issuerID, model.PatchTrustMarkIssuer{Description: desc})
+	if err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	if pb.TrustMarkTypes != nil {
+		if _, err := h.issuers.SetTypes(issuerID, *pb.TrustMarkTypes); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+		}
+	}
+	return c.JSON(item)
+}
+
 func (h *globalTrustMarkIssuersHandlers) delete(c fiber.Ctx) error {
 	if err := h.issuers.Delete(c.Params("issuerID")); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
@@ -305,6 +370,7 @@ func registerTrustMarkOwners(r fiber.Router, owners model.TrustMarkOwnersStore, 
 	g.Post("/", h.create)
 	g.Get("/:ownerID", h.get)
 	g.Put("/:ownerID", h.update)
+	withCacheWipe.Patch("/:ownerID", h.patch)
 	withCacheWipe.Delete("/:ownerID", h.delete)
 
 	g.Get("/:ownerID/types", h.listTypes)
@@ -327,6 +393,7 @@ func registerTrustMarkIssuers(r fiber.Router, issuers model.TrustMarkIssuersStor
 	g.Post("/", h.create)
 	g.Get("/:issuerID", h.get)
 	g.Put("/:issuerID", h.update)
+	withCacheWipe.Patch("/:issuerID", h.patch)
 	withCacheWipe.Delete("/:issuerID", h.delete)
 
 	g.Get("/:issuerID/types", h.listTypes)

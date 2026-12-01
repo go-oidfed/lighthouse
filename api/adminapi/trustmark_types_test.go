@@ -1111,6 +1111,19 @@ func TestTrustMarkTypesHandlers_Patch(t *testing.T) {
 		t.Errorf("identity must stay patch-type, got %s", respBody)
 	}
 
+	// null clears the description (merge-patch).
+	req = httptest.NewRequest("PATCH", "/trust-marks/types/patch-type", strings.NewReader(`{"description":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	item, err := typesStore.Get("patch-type")
+	if err != nil {
+		t.Fatalf("get type: %v", err)
+	}
+	if item.Description != "" {
+		t.Errorf("description must be cleared by null, got %q", item.Description)
+	}
+
 	// PATCH on missing type → 404.
 	req = httptest.NewRequest("PATCH", "/trust-marks/types/nope", strings.NewReader(`{"description":"x"}`))
 	req.Header.Set("Content-Type", "application/json")

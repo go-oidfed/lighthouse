@@ -21,6 +21,12 @@ func (j *JWKS) UnmarshalJSON(bytes []byte) error {
 	return json.Unmarshal(bytes, &j.Keys)
 }
 
+// IsEmpty reports whether the JWKS holds no keys. A merge-patch null is
+// represented as an empty JWKS to signal "clear", distinct from absent (nil).
+func (j JWKS) IsEmpty() bool {
+	return j.Keys.Set == nil || j.Keys.Len() == 0
+}
+
 // MarshalJSON implements the json.Marshaler interface.
 func (j JWKS) MarshalJSON() ([]byte, error) {
 	if j.Keys.Set == nil {
@@ -43,8 +49,8 @@ func NewJWKS(jwks jwx.JWKS) JWKS {
 
 // PrivateKeyEntry represents a private key stored in the database.
 type PrivateKeyEntry struct {
-	KID       string `gorm:"primaryKey;size:255;column:kid"`
+	KID       string  `gorm:"primaryKey;size:255;column:kid"`
 	PEMData   PEMData `gorm:"column:pem_data;not null"`
-	CreatedAt int64  `gorm:"autoCreateTime"`
-	UpdatedAt int64  `gorm:"autoUpdateTime"`
+	CreatedAt int64   `gorm:"autoCreateTime"`
+	UpdatedAt int64   `gorm:"autoUpdateTime"`
 }

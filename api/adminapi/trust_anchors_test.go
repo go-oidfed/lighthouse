@@ -249,4 +249,28 @@ func TestTrustAnchorPatch(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, respBody = doRequest(t, app, req)
 	assertStatus(t, resp, respBody, http.StatusNotFound)
+
+	// jwks merge-patch: set a jwks, then null clears it.
+	jwksBody := `{"jwks":{"keys":[{"kty":"RSA","n":"` + testRSAKeyN + `","e":"AQAB","kid":"ta-k"}]}}`
+	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+id, strings.NewReader(jwksBody))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.JWKSID == nil {
+		t.Error("jwks must be set after PATCH with jwks")
+	}
+	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+id, strings.NewReader(`{"jwks":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	var cleared model.TrustAnchor
+	if err := json.Unmarshal(respBody, &cleared); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if cleared.JWKSID != nil {
+		t.Errorf("jwks must be cleared by null, got jwks_id %v", *cleared.JWKSID)
+	}
 }

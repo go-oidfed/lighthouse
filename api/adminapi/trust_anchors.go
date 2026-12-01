@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -105,10 +106,23 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
-	var req model.PatchTrustAnchor
-	if err := c.Bind().Body(&req); err != nil {
+	var pb struct {
+		JWKS             patchJSONValue `json:"jwks"`
+		EnableJWKSUpdate *bool          `json:"enable_jwks_update"`
+		KeyPollInterval  *int64         `json:"key_poll_interval"`
+	}
+	if err := json.Unmarshal(c.Body(), &pb); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
+	req := model.PatchTrustAnchor{
+		EnableJWKSUpdate: pb.EnableJWKSUpdate,
+		KeyPollInterval:  pb.KeyPollInterval,
+	}
+	jwks, err := patchResolveJWKS(pb.JWKS)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
+	}
+	req.JWKS = jwks
 	item, err := h.store.Patch(c.Params("id"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {

@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 
 	oidfed "github.com/go-oidfed/lib"
@@ -126,24 +127,37 @@ func (h *trustMarkTypesHandlers) delete(c fiber.Ctx) error {
 // issuers) are managed in the same transaction as the PUT path.
 func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 	trustMarkTypeID := c.Params("trustMarkTypeID")
-	var p model.PatchTrustMarkType
-	if err := c.Bind().Body(&p); err != nil {
+	var pb struct {
+		Description      patchJSONValue              `json:"description"`
+		TrustMarkIssuers *[]model.AddTrustMarkIssuer `json:"trust_mark_issuers"`
+		TrustMarkOwner   *model.AddTrustMarkOwner    `json:"trust_mark_owner"`
+	}
+	if err := json.Unmarshal(c.Body(), &pb); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	desc, err := patchResolveString(pb.Description)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
+	}
+	p := model.PatchTrustMarkType{
+		Description:      desc,
+		TrustMarkIssuers: pb.TrustMarkIssuers,
+		TrustMarkOwner:   pb.TrustMarkOwner,
 	}
 
 	// Apply relation updates (owner, issuers) in a transaction, as PUT does.
 	// Update is deliberately not called: PATCH must not rename the type.
 	var item *model.TrustMarkType
-	err := h.storages.InTransaction(
+	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			txStore := tx.TrustMarkTypes
-			if p.TrustMarkOwner != nil {
-				if err := h.updateOwnerInTx(txStore, trustMarkTypeID, model.AddTrustMarkType{TrustMarkOwner: p.TrustMarkOwner}); err != nil {
+			if pb.TrustMarkOwner != nil {
+				if err := h.updateOwnerInTx(txStore, trustMarkTypeID, model.AddTrustMarkType{TrustMarkOwner: pb.TrustMarkOwner}); err != nil {
 					return err
 				}
 			}
-			if p.TrustMarkIssuers != nil && len(*p.TrustMarkIssuers) > 0 {
-				if _, err := txStore.SetIssuers(trustMarkTypeID, *p.TrustMarkIssuers); err != nil {
+			if pb.TrustMarkIssuers != nil && len(*pb.TrustMarkIssuers) > 0 {
+				if _, err := txStore.SetIssuers(trustMarkTypeID, *pb.TrustMarkIssuers); err != nil {
 					return err
 				}
 			}
@@ -154,7 +168,7 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 		return h.handleTxError(c, err)
 	}
 
-	// Persist the scalar description separately.
+	// Persist the scalar description separately (nil when absent; &"" when null).
 	if p.Description != nil {
 		if item, err = h.store().Patch(trustMarkTypeID, p); err != nil {
 			if _, ok := errors.AsType[model.NotFoundError](err); ok {

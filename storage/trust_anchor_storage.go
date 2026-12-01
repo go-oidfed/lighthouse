@@ -159,25 +159,36 @@ func (s *TrustAnchorStorage) Patch(ident string, p model.PatchTrustAnchor) (*mod
 	return s.findByIdent(ident)
 }
 
-// replaceJWKS deletes the old JWKS row (if any) and links a new one.
+// replaceJWKS deletes the old JWKS row (if any) and links a new one. A nil or
+// empty jwks clears the link (the trust anchor ends up with no JWKS).
 func (s *TrustAnchorStorage) replaceJWKS(ta *model.TrustAnchor, jwks *model.JWKS) error {
 	return s.db.Transaction(
 		func(tx *gorm.DB) error {
-			// Delete old JWKS if present.
+			// Detach the old JWKS before deleting it: the FK on
+			// trust_anchors.jwks_id is RESTRICT, so the row must be
+			// unreferenced first. Zeroing both the FK and the preloaded
+			// association is required — gorm skips nil column updates and would
+			// otherwise re-link the loaded JWKS on Save.
 			if ta.JWKSID != nil {
-				if err := tx.Unscoped().Delete(&model.JWKS{}, *ta.JWKSID).Error; err != nil {
+				oldID := *ta.JWKSID
+				ta.JWKSID = nil
+				ta.JWKS = model.JWKS{}
+				if err := tx.Save(ta).Error; err != nil {
+					return errors.Wrap(err, "failed to detach old JWKS")
+				}
+				if err := tx.Unscoped().Delete(&model.JWKS{}, oldID).Error; err != nil {
 					return errors.Wrap(err, "failed to delete old JWKS")
 				}
-				ta.JWKSID = nil
 			}
-			if jwks != nil && (jwks.Keys.Set != nil && jwks.Keys.Len() > 0) {
+			if jwks != nil && !jwks.IsEmpty() {
 				if err := tx.Create(jwks).Error; err != nil {
 					return errors.Wrap(err, "failed to create new JWKS")
 				}
 				ta.JWKSID = &jwks.ID
-				if err := tx.Save(ta).Error; err != nil {
-					return errors.Wrap(err, "failed to link JWKS to trust anchor")
-				}
+			}
+			// Persist the (possibly cleared) link.
+			if err := tx.Save(ta).Error; err != nil {
+				return errors.Wrap(err, "failed to link JWKS to trust anchor")
 			}
 			return nil
 		},

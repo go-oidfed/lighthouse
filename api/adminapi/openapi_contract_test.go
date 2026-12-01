@@ -235,6 +235,40 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 	); got != "PatchTrustMarkSubject" {
 		t.Errorf("subject PATCH requestBody = %q, want PatchTrustMarkSubject", got)
 	}
+
+	// 2b merge-patch routes: each must declare its Patch* request schema and
+	// the schemas must resolve.
+	patchBodies := map[string]string{
+		"/api/admin/v2/trust-anchors/{id}":                  "PatchTrustAnchor",
+		"/api/admin/v2/trust-marks/types/{trustMarkTypeID}": "PatchTrustMarkType",
+		"/api/admin/v2/trust-marks/owners/{ownerID}":        "PatchTrustMarkOwner",
+		"/api/admin/v2/trust-marks/issuers/{issuerID}":      "PatchTrustMarkIssuer",
+		"/api/admin/v2/federation-endpoints/{type}":         "PatchFederationEndpoint",
+	}
+	for p, want := range patchBodies {
+		if got := requestSchema(pathOp(paths, p, "patch")); got != want {
+			t.Errorf("%s PATCH requestBody = %q, want %s", p, got, want)
+		}
+		if _, ok := schemas[want]; !ok {
+			t.Errorf("v2 spec missing schema %s", want)
+		}
+	}
+
+	// Relation response bodies: owner and issuer must carry trust_mark_types,
+	// and a trust mark type must carry trust_mark_issuers + trust_mark_owner.
+	for name, wantProps := range map[string][]string{
+		"TrustMarkOwner":  {"trust_mark_types"},
+		"TrustMarkIssuer": {"trust_mark_types"},
+		"TrustMarkType":   {"trust_mark_issuers", "trust_mark_owner"},
+	} {
+		s, _ := schemas[name].(map[string]any)
+		props, _ := s["properties"].(map[string]any)
+		for _, wantProp := range wantProps {
+			if props[wantProp] == nil {
+				t.Errorf("%s response schema missing property %s", name, wantProp)
+			}
+		}
+	}
 }
 
 // pathOp returns the operation map for path+method, or nil.
