@@ -29,6 +29,7 @@ type Backends struct {
 	DB                  *gorm.DB
 	Subordinates        SubordinateStorageBackend
 	SubordinateEvents   SubordinateEventStore
+	AuditLog            AdminEventStore
 	TrustMarks          TrustMarkedEntitiesStorageBackend
 	TrustMarkSpecs      TrustMarkSpecStore
 	TrustMarkInstances  IssuedTrustMarkInstanceStore

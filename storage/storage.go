@@ -27,6 +27,7 @@ var models = []any{
 	&model.ExtendedSubordinateInfo{},
 	&model.SubordinateEntityType{},
 	&model.SubordinateEvent{},
+	&model.AdminEvent{},
 	&model.JWKS{},
 	&model.KeyValue{},
 	&model.PolicyOperator{},
@@ -118,6 +119,11 @@ func MigrateStatsFromBackends(backends model.Backends) error {
 // SubordinateStorage returns a SubordinateStorageBackend
 func (s *Storage) SubordinateStorage() *SubordinateStorage {
 	return &SubordinateStorage{db: s.db}
+}
+
+// AuditLogStorage returns an AuditLogStorage backed by the connected DB.
+func (s *Storage) AuditLogStorage() *AuditLogStorage {
+	return NewAuditLogStorage(s.db)
 }
 
 // TrustMarkedEntitiesStorage returns a TrustMarkedEntitiesStorage

@@ -274,6 +274,33 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 			}
 		}
 	}
+
+	// Iteration 5: the v2 audit log GET operation and its schemas resolve, and
+	// the audit log entry exposes the audit fields.
+	const auditPath = "/api/admin/v2/auditlog"
+	auditOp := pathOp(paths, auditPath, "get")
+	if auditOp == nil {
+		t.Fatalf("v2 spec missing GET %s", auditPath)
+	}
+	if got, _ := auditOp["operationId"].(string); got != "getAuditLog" {
+		t.Errorf("GET %s operationId = %q, want getAuditLog", auditPath, got)
+	}
+	for name, wantProps := range map[string][]string{
+		"AuditLog":      {"events", "pagination"},
+		"AuditLogEntry": {"id", "timestamp", "type", "resource_type", "resource_id", "auth_method", "outcome", "actor", "message", "http_method", "http_path", "data_before", "data_after"},
+	} {
+		s, _ := schemas[name].(map[string]any)
+		if s == nil {
+			t.Errorf("v2 spec missing schema %s", name)
+			continue
+		}
+		props, _ := s["properties"].(map[string]any)
+		for _, prop := range wantProps {
+			if props[prop] == nil {
+				t.Errorf("AuditLog schema %s missing property %s", name, prop)
+			}
+		}
+	}
 }
 
 // pathOp returns the operation map for path+method, or nil.

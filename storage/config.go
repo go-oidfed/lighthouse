@@ -226,6 +226,7 @@ func (s *Storage) backendsWithDB(db *gorm.DB, withTransaction bool, jtiType JTIS
 		DB:                  db,
 		Subordinates:        &SubordinateStorage{db: db},
 		SubordinateEvents:   NewSubordinateEventsStorage(db),
+		AuditLog:            NewAuditLogStorage(db),
 		TrustMarks:          &TrustMarkedEntitiesStorage{db: db},
 		TrustMarkSpecs:      &TrustMarkSpecStorage{db: db},
 		TrustMarkInstances:  NewIssuedTrustMarkInstanceStorage(db),

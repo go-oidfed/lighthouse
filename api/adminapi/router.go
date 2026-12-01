@@ -201,8 +201,16 @@ func registerAPI(
 	}
 	r.Use(actorMiddleware(actorCfg))
 
+	// Admin audit log capture (records every mutation AFTER the handler).
+	// Registered before the audit-message check so even a rejected mutating
+	// attempt (400 for an over-length X-Audit-Message) is recorded.
+	r.Use(auditMiddleware(storages.AuditLog))
+
 	// Audit message header intake (validates X-Audit-Message on mutations).
 	r.Use(auditMessageMiddleware())
+
+	// Audit log (GET)
+	registerAuditLog(r, "/auditlog", storages.AuditLog)
 
 	// Entity Configuration
 	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
