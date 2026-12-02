@@ -1,3 +1,53 @@
+## LightHouse 0.30.0
+
+### Features
+
+- **Admin API v2 (`/api/admin/v2`) alongside v1 (`/api/v1/admin`).** The
+  v2 admin API implements the draft-kodden-oidfed-admin v2 contract
+  (`api/adminapi/openapi-v2.yaml`, served at `/api/admin/v2/docs`):
+  - `GET /api/admin/v2/info` capability discovery with per-feature states.
+  - Merge-patch (RFC 7386) PATCH on trust anchors, trust mark
+    owners/issuers/types/subjects, federation endpoints, constraints,
+    metadata policies and subordinate metadata; `expected_status`
+    compare-and-swap on subordinate and trust mark subject status changes.
+  - Aggregate config resources: `GET/PUT/PATCH/DELETE
+    /api/admin/v2/entity-configuration/config` and
+    `/api/admin/v2/subordinates/config` (translation layers over the
+    existing per-piece storage).
+  - Extended subordinate PUT/PATCH: `ReplaceSubordinate`/`UpdateSubordinate`
+    accept `additional_claims`, `crit`, `jwks`, `metadata`, `metadata_policy`
+    and `constraints` (v1 keeps its flat fields).
+  - `GET /api/admin/v2/trust-marks/instances`: list issued trust marks with
+    query-time derived `state`, type/subject/state filters and pagination.
+  - `POST /api/admin/v2/subordinates/{subordinateID}/enroll-check`: preview
+    the enroll entity checker's decision (no body; server-side EC fetch with
+    a 20s bound; 503 `enroll_check_busy` under load).
+- **Admin audit log (v2).** `GET /api/admin/v2/auditlog` records every
+  mutation with actor, outcome, `X-Audit-Message` and `data_before`/`data_after`
+  snapshots. The admin API surfaces are version-selectable via the
+  `admin.versions` config list (`v1`, `v2`, both — the default).
+- **v1 keeps its legacy subordinate history.** `GET
+  /api/v1/admin/subordinates/{id}/history` and the subordinate event system
+  are retained on v1; audit logging and the new aggregate/feature routes
+  (`/…/config`, `/trust-marks/instances`, `/enroll-check`) are v2-only.
+
+### Deprecated
+
+- **The v1 admin API** (`/api/v1/admin`) is deprecated and will be removed in
+  a future release; configure `admin.versions: ["v2"]` and use v2. Migrate
+  existing subordinate history into the audit log with
+  `lhmigrate subordinate-events` (see `docs/migration/0.30.md`).
+
+### Internal
+
+- **Storage fixes.** Full-replacement `Set` on the entity configuration and
+  per-subordinate additional claims now purges tombstones with a hard delete,
+  so re-setting the same claim names no longer collides with the unique
+  index left by soft-deleted rows.
+- **Issued trust mark instances list** backed by
+  `IssuedTrustMarkInstanceStore.List` (query-time state derivation, no stored
+  state column).
+
 ## LightHouse 0.24.1
 
 ### Bugfixes
