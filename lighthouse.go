@@ -129,6 +129,9 @@ type LightHouse struct {
 	endpointRegistry         *EndpointRegistry
 	backgroundStops          []func()
 	jtiCleanupStop           func()
+	// enrollChecker is the entity checker the enroll endpoint is configured
+	// with (nil when none); the admin /enroll-check route reads it lazily.
+	enrollChecker EntityChecker
 }
 
 // FiberServerConfig is the fiber.Config that is used to init the http fiber.App
@@ -494,6 +497,9 @@ func initAdminAPI(
 			Actor: adminapi.ActorConfig{
 				Header: admin.ActorHeader,
 				Source: adminapi.ActorSource(admin.ActorSource),
+			},
+			EnrollChecker: func() adminapi.EnrollChecker {
+				return entity.enrollChecker
 			},
 		},
 	)

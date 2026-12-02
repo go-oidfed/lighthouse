@@ -92,6 +92,10 @@ type Options struct {
 	// Actor holds configuration for actor extraction from requests.
 	// The actor is recorded in subordinate event history.
 	Actor ActorConfig
+	// EnrollChecker, when set, is read lazily at each /enroll-check request
+	// and returns the entity checker the enroll endpoint is configured with
+	// (nil when none). Timeout/concurrency bounds live in the handler.
+	EnrollChecker func() EnrollChecker
 }
 
 // trustMarkCacheInvalidator returns the configured trust mark cache invalidator (nil-safe).
@@ -277,6 +281,12 @@ func registerAPI(
 	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator)
 	// Subordinates - all handlers registered via single entry point (with transaction support)
 	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl, mountLegacyOnly)
+	// Enroll check: preview the enroll entity checker's decision for a subordinate.
+	var enrollChecker func() EnrollChecker
+	if opts != nil {
+		enrollChecker = opts.EnrollChecker
+	}
+	registerEnrollCheck(r, storages, enrollChecker)
 	// Trust Mark Types and Issuance (with transaction support)
 	registerTrustMarkTypes(r, storages)
 	// Global Owners and Issuers

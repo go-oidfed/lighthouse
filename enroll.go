@@ -25,6 +25,9 @@ func (fed *LightHouse) AddEnrollEndpoint(
 	if fed.fedMetadata.Extra == nil {
 		fed.fedMetadata.Extra = make(map[string]any)
 	}
+	if checker != nil {
+		fed.enrollChecker = checker
+	}
 	if endpoint.Path == "" {
 		// No local route (externally hosted endpoint): still publish a
 		// configured URL in the EC.

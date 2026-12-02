@@ -489,3 +489,55 @@ func TestOpenAPIV2ExtendedSubordinateWriteModel(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAPIV2EnrollCheck locks the v2 enroll-check contract: POST
+// /subordinates/{subordinateID}/enroll-check (no request body) resolves and
+// the EnrollCheckResult schema requires configured/ok/entity_types.
+func TestOpenAPIV2EnrollCheck(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	const p = "/api/admin/v2/subordinates/{subordinateID}/enroll-check"
+	op := pathOp(docPathMap(doc), p, "post")
+	if op == nil {
+		t.Fatalf("v2 spec must define POST %s", p)
+	}
+	if rb, _ := op["requestBody"].(map[string]any); rb != nil {
+		t.Errorf("POST %s must have no request body", p)
+	}
+	for _, want := range []string{"configured", "ok", "entity_types"} {
+		scheme, _ := schemas["EnrollCheckResult"].(map[string]any)
+		required, _ := scheme["required"].([]any)
+		found := false
+		for _, r := range required {
+			if r == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("EnrollCheckResult must require %q", want)
+		}
+	}
+	// The response must reference EnrollCheckResult.
+	content, _ := op["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	s, _ := media["schema"].(map[string]any)
+	if got := s["$ref"].(string); !strings.Contains(got, "EnrollCheckResult") {
+		t.Errorf("POST %s 200 schema = %q, want EnrollCheckResult", p, got)
+	}
+}
+
+// docPathMap returns doc["paths"] as a map[string]any (helper for the v2 spec).
+func docPathMap(doc map[string]any) map[string]any {
+	p, _ := doc["paths"].(map[string]any)
+	return p
+}

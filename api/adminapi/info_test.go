@@ -156,7 +156,7 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 		t.Error("software_version must not be empty")
 	}
 	for _, want := range []string{
-		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config",
+		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config", "enroll_check",
 	} {
 		if got := info.Features[want]; got != string(FeatureStateSupported) {
 			t.Errorf("features[%q] = %q, want %q", want, got, string(FeatureStateSupported))
@@ -166,7 +166,7 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 	// treat an absent feature as unsupported).
 	for _, absent := range []string{
 		"audit_log",
-		"enroll_check", "trust_mark_instances", "users",
+		"trust_mark_instances", "users",
 	} {
 		if _, ok := info.Features[absent]; ok {
 			t.Errorf("features must not contain %q (unsupported), got %v", absent, info.Features)
