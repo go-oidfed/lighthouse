@@ -67,6 +67,8 @@ func (h *federationEndpointsHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, item)
 	h.reloadEndpoints()
 	return c.Status(fiber.StatusCreated).JSON(item)
 }
@@ -95,6 +97,7 @@ func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
 			)
 		}
 	}
+	before, _ := h.store.GetByType(t)
 	item, err := h.store.Update(t, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -105,6 +108,8 @@ func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	h.reloadEndpoints()
 	return c.JSON(item)
 }
@@ -114,12 +119,15 @@ func (h *federationEndpointsHandlers) delete(c fiber.Ctx) error {
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
+	before, _ := h.store.GetByType(t)
 	if err := h.store.Delete(t); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("federation endpoint not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	h.reloadEndpoints()
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -166,6 +174,8 @@ func (h *federationEndpointsHandlers) patch(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, existing)
+	SetAuditDataAfter(c, item)
 	h.reloadEndpoints()
 	return c.JSON(item)
 }
@@ -221,6 +231,7 @@ func (h *federationEndpointsHandlers) setAuthTrustAnchors(c fiber.Ctx) error {
 	if err := c.Bind().Body(&entityIDs); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected array of trust anchor entity IDs"))
 	}
+	before, _ := h.store.GetByType(t)
 	tas, err := h.store.SetAuthTrustAnchors(t, entityIDs)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -228,6 +239,11 @@ func (h *federationEndpointsHandlers) setAuthTrustAnchors(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// The returned value is the anchor list only; re-read the endpoint for the
+	// post-write state.
+	after, _ := h.store.GetByType(t)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	h.reloadEndpoints()
 	return c.JSON(tas)
 }

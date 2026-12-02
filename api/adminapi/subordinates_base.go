@@ -106,14 +106,18 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
-			return RecordEventWithAudit(c,
+			if err := RecordEventWithAudit(c,
 				tx.SubordinateEvents,
 				stored.ID,
 				model.EventTypeCreated,
 				WithStatus(stored.Status),
 				WithMessage(fmt.Sprintf("subordinate created: %s", stored.EntityID)),
 				WithActor(GetActor(c)),
-			)
+			); err != nil {
+				return err
+			}
+			return nil
+
 		},
 	)
 	if err != nil {
@@ -123,6 +127,7 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 		return writeServerError(c, err)
 	}
 	h.notifySubordinateJWKSRefresher(req.EntityID)
+	SetAuditDataAfter(c, stored)
 	return c.Status(fiber.StatusCreated).JSON(stored)
 }
 
@@ -147,12 +152,14 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 	}
 
 	var result *model.ExtendedSubordinateInfo
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			existing, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = existing
 
 			if body.Description != nil {
 				existing.Description = *body.Description
@@ -179,6 +186,7 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 			); err != nil {
 				return err
 			}
+
 			// Re-read with general fallbacks so the response is consistent with GET.
 			result, err = tx.Subordinates.GetByDBID(id)
 			if err != nil {
@@ -198,6 +206,8 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 		return writeServerError(c, err)
 	}
 	h.notifySubordinateJWKSRefresher(result.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, result)
 	return c.JSON(result)
 }
 
@@ -214,12 +224,14 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 	}
 
 	var result *model.ExtendedSubordinateInfo
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			existing, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = existing
 
 			existing.Description = body.Description
 			subordinateEntityTypes := make([]model.SubordinateEntityType, len(body.RegisteredEntityTypes))
@@ -238,6 +250,7 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 			); err != nil {
 				return err
 			}
+
 			// Re-read with general fallbacks so the response is consistent with GET.
 			result, err = tx.Subordinates.GetByDBID(id)
 			if err != nil {
@@ -257,6 +270,8 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 		return writeServerError(c, err)
 	}
 	h.notifySubordinateJWKSRefresher(result.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, result)
 	return c.JSON(result)
 }
 
@@ -264,15 +279,19 @@ func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
 	var entityID string
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			existing, err := getSubordinateByDBID(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = existing
 			entityID = existing.EntityID
-			if err := tx.SubordinateEvents.DeleteBySubordinateID(existing.ID); err != nil {
-				return err
+			if subordinateEventsEnabled(c) {
+				if err := tx.SubordinateEvents.DeleteBySubordinateID(existing.ID); err != nil {
+					return err
+				}
 			}
 			return tx.Subordinates.DeleteByDBID(id)
 		},
@@ -284,6 +303,8 @@ func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
 		}
 		return writeServerError(c, err)
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	if entityID != "" && h.controller != nil {
 		if r := h.controller.SubordinateJWKSRefresher(); r != nil {
 			r.Remove(entityID)
@@ -310,6 +331,10 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 	}
 
 	var result *model.ExtendedSubordinateInfo
+	// Pre-change snapshot for the audit data_before, read on a separate
+	// (auto-commit) connection before the transaction so it does not hold a
+	// read lock that would block the status transition's write-lock upgrade.
+	before, _ := h.storages.Subordinates.GetByDBID(id)
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			// A conditional change starts with its compare-and-swap so the
@@ -337,10 +362,7 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
-			oldStatus := existing.Status
-			if expectedStatus != nil && !sameStatus {
-				oldStatus = *expectedStatus
-			} else if expectedStatus != nil && existing.Status != *expectedStatus {
+			if sameStatus && existing.Status != *expectedStatus {
 				return model.StatusConflictErrorFmt(
 					"subordinate is not in the expected status %s", expectedStatus,
 				)
@@ -363,6 +385,10 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 				return model.NotFoundError("subordinate not found")
 			}
 
+			oldStatus := "unknown"
+			if before != nil {
+				oldStatus = before.Status.String()
+			}
 			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents,
 				info.ID,
@@ -391,6 +417,8 @@ func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
 		return writeServerError(c, err)
 	}
 	h.notifySubordinateJWKSRefresher(result.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, result)
 	return c.JSON(result)
 }
 
@@ -419,6 +447,20 @@ func parseStatusChange(body string) (model.Status, *model.Status, error) {
 		return 0, nil, err
 	}
 	return status, nil, nil
+}
+
+func (h *subordinatesBaseHandlers) notifySubordinateJWKSRefresher(entityID string) {
+	if h.controller == nil {
+		return
+	}
+	r := h.controller.SubordinateJWKSRefresher()
+	if r == nil {
+		return
+	}
+	if err := r.Update(entityID); err != nil {
+		// Log only; refresher failures must not fail the admin request.
+		_ = err
+	}
 }
 
 // historyHandlers groups handlers for subordinate history endpoints.
@@ -539,25 +581,10 @@ func (*historyHandlers) normalizeLimit(limit int) int {
 	return limit
 }
 
-// notifySubordinateJWKSRefresher tells the subordinate JWKS refresher to
-// reconcile its polling set for the given entity. It is a no-op if the
-// refresher is not running.
-func (h *subordinatesBaseHandlers) notifySubordinateJWKSRefresher(entityID string) {
-	if h.controller == nil {
-		return
-	}
-	r := h.controller.SubordinateJWKSRefresher()
-	if r == nil {
-		return
-	}
-	if err := r.Update(entityID); err != nil {
-		// Log only; refresher failures must not fail the admin request.
-		_ = err
-	}
-}
-
 // registerSubordinatesBase registers basic CRUD endpoints for subordinates.
-func registerSubordinatesBase(r fiber.Router, storages model.Backends, ctrl LighthouseController) {
+// withHistory additionally mounts the v1-only /subordinates/{id}/history route
+// (v2 uses the audit log instead).
+func registerSubordinatesBase(r fiber.Router, storages model.Backends, ctrl LighthouseController, withHistory bool) {
 	g := r.Group("/subordinates")
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(storages.Subordinates))
 
@@ -565,6 +592,7 @@ func registerSubordinatesBase(r fiber.Router, storages model.Backends, ctrl Ligh
 		storages:   storages,
 		controller: ctrl,
 	}
+
 	historyH := &historyHandlers{
 		subordinates: storages.Subordinates,
 		events:       storages.SubordinateEvents,
@@ -580,5 +608,7 @@ func registerSubordinatesBase(r fiber.Router, storages model.Backends, ctrl Ligh
 	withCacheWipe.Patch("/:subordinateID", baseH.update)
 	withCacheWipe.Delete("/:subordinateID", baseH.delete)
 	withCacheWipe.Put("/:subordinateID/status", baseH.updateStatus)
-	g.Get("/:subordinateID/history", historyH.getHistory)
+	if withHistory {
+		withCacheWipe.Get("/:subordinateID/history", historyH.getHistory)
+	}
 }

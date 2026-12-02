@@ -1,6 +1,7 @@
 package lighthouse
 
 import (
+	"fmt"
 	"time"
 
 	oidfed "github.com/go-oidfed/lib"
@@ -119,14 +120,24 @@ func (fed *LightHouse) AddJWKSUpdateEndpoint(
 		}
 		_ = cache.Delete(internal.SubordinateStatementCacheKey(target))
 
-		// Record an event.
+		// Record an audit notification for the JWKS update.
+		recordSubordinateAuditSystemEvent(
+			fed.storages.AuditLog,
+			model.EventTypeJWKSUpdated,
+			"",
+			fmt.Sprintf("%d", info.ID),
+			info.EntityID,
+			nowUnix(),
+		)
+
+		// Record the legacy subordinate history event too.
 		if fed.storages.SubordinateEvents != nil {
 			_ = fed.storages.SubordinateEvents.Add(
 				model.SubordinateEvent{
 					Actor:         &info.EntityID,
 					SubordinateID: info.ID,
 					Timestamp:     nowUnix(),
-					Type:          model.EventTypeJWKSUpdated,
+					Type:          model.SubordinateEventTypeJWKSUpdated,
 				},
 			)
 		}

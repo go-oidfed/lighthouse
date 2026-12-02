@@ -201,16 +201,27 @@ func registerAPI(
 	}
 	r.Use(actorMiddleware(actorCfg))
 
+	// Subordinate event history is recorded only on v1 (its
+	// /subordinates/{id}/history endpoint reads those events); v2 uses the
+	// admin audit log instead. The flag rides the request context so the
+	// shared mutation handlers record events only for v1.
+	r.Use(subordinateEventsMiddleware(mountLegacyOnly))
+
 	// Admin audit log capture (records every mutation AFTER the handler).
+	// v2 only: v1 keeps the legacy subordinate event history instead.
 	// Registered before the audit-message check so even a rejected mutating
 	// attempt (400 for an over-length X-Audit-Message) is recorded.
-	r.Use(auditMiddleware(storages.AuditLog))
+	if !mountLegacyOnly {
+		r.Use(auditMiddleware(storages.AuditLog))
+	}
 
 	// Audit message header intake (validates X-Audit-Message on mutations).
 	r.Use(auditMessageMiddleware())
 
-	// Audit log (GET)
-	registerAuditLog(r, "/auditlog", storages.AuditLog)
+	// Audit log (GET) — v2 only (v1 keeps the subordinate history endpoint).
+	if !mountLegacyOnly {
+		registerAuditLog(r, "/auditlog", storages.AuditLog)
+	}
 
 	// Entity Configuration
 	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
@@ -225,7 +236,7 @@ func registerAPI(
 	}
 	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator)
 	// Subordinates - all handlers registered via single entry point (with transaction support)
-	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl)
+	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl, mountLegacyOnly)
 	// Trust Mark Types and Issuance (with transaction support)
 	registerTrustMarkTypes(r, storages)
 	// Global Owners and Issuers

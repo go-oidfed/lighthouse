@@ -115,6 +115,8 @@ func (h *publicKeyHandlers) create(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new key is the after state.
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -128,6 +130,7 @@ func (h *publicKeyHandlers) update(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
+	before, _ := h.apiManagedPKs.Get(kid)
 	err := h.apiManagedPKs.Update(kid, public.UpdateablePublicKeyMetadata{ExpiresAt: req.Exp})
 	if err != nil {
 		if nf, ok := errors.AsType[public.NotFoundError](err); ok {
@@ -145,6 +148,8 @@ func (h *publicKeyHandlers) update(c fiber.Ctx) error {
 	if updated == nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("key not found"))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -181,6 +186,7 @@ func (h *publicKeyHandlers) rotate(c fiber.Ctx) error {
 	if oldKeyExpiration == nil {
 		oldKeyExpiration = &unixtime.Unixtime{Time: req.Nbf.Add(rotationConf.Overlap.Duration())}
 	}
+	before, _ := h.apiManagedPKs.Get(oldKid)
 
 	var created *public.PublicKeyEntry
 	err = h.storages.InTransaction(
@@ -214,6 +220,9 @@ func (h *publicKeyHandlers) rotate(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// The rotated-out key is the before state; the new key is the after state.
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -221,11 +230,15 @@ func (h *publicKeyHandlers) delete(c fiber.Ctx) error {
 	kid := c.Params("kid")
 	revoke := fiber.Query[bool](c, "revoke", false)
 	reason := c.Query("reason")
+	before, _ := h.apiManagedPKs.Get(kid)
 	if revoke {
 		_ = h.apiManagedPKs.Revoke(kid, reason)
+		// A deletion has no after state; the removed key is the before state.
+		SetAuditDataBefore(c, before)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 	_ = h.apiManagedPKs.Delete(kid)
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -259,6 +272,7 @@ func (h *kmsHandlers) putAlg(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("unsupported algorithm"))
 	}
 
+	before, _ := h.buildKMSInfo()
 	ecLifetime, err := storage.GetEntityConfigurationLifetime(h.kvStorage)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
@@ -288,6 +302,9 @@ func (h *kmsHandlers) putAlg(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// The KMS config before the change and as it is after.
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, info)
 	return c.JSON(info)
 }
 
@@ -299,6 +316,7 @@ func (h *kmsHandlers) putRSAKeyLen(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected integer"))
 	}
+	before, _ := h.buildKMSInfo()
 	if err := storage.SetRSAKeyLen(h.kvStorage, rsaKeyLen); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -309,6 +327,8 @@ func (h *kmsHandlers) putRSAKeyLen(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, info)
 	return c.JSON(info)
 }
 
@@ -331,12 +351,16 @@ func (h *kmsHandlers) putRotation(c fiber.Ctx) error {
 	if err := c.Bind().Body(&cfg); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
+	before, _ := h.buildKMSInfo()
 	if err := storage.SetKeyRotation(h.kvStorage, cfg); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
 	if err := h.keyManagement.Keys.ChangeKeyRotationConfig(cfg); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.buildKMSInfo()
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(cfg)
 }
 
@@ -348,6 +372,7 @@ func (h *kmsHandlers) patchRotation(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	before, _ := h.buildKMSInfo()
 	var patch map[string]any
 	if err = c.Bind().Body(&patch); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -373,6 +398,9 @@ func (h *kmsHandlers) patchRotation(c fiber.Ctx) error {
 	if err = h.keyManagement.Keys.ChangeKeyRotationConfig(current); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.buildKMSInfo()
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(current)
 }
 
@@ -382,14 +410,21 @@ func (h *kmsHandlers) triggerRotate(c fiber.Ctx) error {
 	}
 	revoke := fiber.Query[bool](c, "revoke", false)
 	reason := c.Query("reason")
+	before, _ := h.buildKMSInfo()
 	if err := h.keyManagement.Keys.RotateAllKeys(revoke, reason); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.buildKMSInfo()
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.SendStatus(fiber.StatusAccepted)
 }
 
 func (h *kmsHandlers) buildKMSInfo() (*kmsInfo, error) {
-	alg := h.keyManagement.BasicKeys.GetDefaultAlg()
+	var alg jwa.SignatureAlgorithm
+	if h.keyManagement.BasicKeys != nil {
+		alg = h.keyManagement.BasicKeys.GetDefaultAlg()
+	}
 	rotation, err := storage.GetKeyRotation(h.kvStorage)
 	if err != nil {
 		return nil, err

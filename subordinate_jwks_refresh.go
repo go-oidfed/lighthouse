@@ -34,21 +34,51 @@ var (
 	errECExpired = errors.New("entity configuration is not time-valid")
 )
 
+// recordSubordinateAuditSystemEvent records a background (system) event in the
+// admin audit log: the JWKS refresher family. actor is the subordinate entity
+// id and auth_method is system. Audit-write failures are logged, never
+// propagated to callers.
+func recordSubordinateAuditSystemEvent(
+	store model.AdminEventStore,
+	eventType, message, resourceID, entityID string,
+	unix int64,
+) {
+	if store == nil {
+		return
+	}
+	if err := store.Add(
+		model.AdminEvent{
+			Timestamp:    unix,
+			Type:         eventType,
+			ResourceType: "subordinate",
+			ResourceID:   resourceID,
+			Actor:        entityID,
+			AuthMethod:   model.AuthMethodSystem,
+			Message:      message,
+		},
+	); err != nil {
+		log.Warn().Err(err).Str("type", eventType).Msg("failed to record admin audit event")
+	}
+}
+
 // subordinateJWKSRefreshStorage adapts model.SubordinateStorageBackend to the
 // oidfed.SubordinateJWKSRefreshStorage interface used by the refresher.
 type subordinateJWKSRefreshStorage struct {
-	store      model.SubordinateStorageBackend
-	eventStore model.SubordinateEventStore
+	store       model.SubordinateStorageBackend
+	auditStore  model.AdminEventStore
+	eventsStore model.SubordinateEventStore
 }
 
 // NewSubordinateJWKSRefreshStorage creates an adapter over the subordinate
-// storage backend that also records JWKSRefreshed events when the JWKS change.
+// storage backend that also records subordinate_jwks_refreshed audit events
+// (and the legacy subordinate history event) when the JWKS change.
 func NewSubordinateJWKSRefreshStorage(
-	store model.SubordinateStorageBackend, eventStore model.SubordinateEventStore,
+	store model.SubordinateStorageBackend, auditStore model.AdminEventStore, eventsStore model.SubordinateEventStore,
 ) oidfed.SubordinateJWKSRefreshStorage {
 	return &subordinateJWKSRefreshStorage{
-		store:      store,
-		eventStore: eventStore,
+		store:       store,
+		auditStore:  auditStore,
+		eventsStore: eventsStore,
 	}
 }
 
@@ -103,19 +133,29 @@ func (a *subordinateJWKSRefreshStorage) UpdateJWKS(entityID string, jwks jwx.JWK
 		return err
 	}
 	_ = cache.Delete(internal.SubordinateStatementCacheKey(entityID))
-	if a.eventStore != nil {
+	if a.auditStore != nil || a.eventsStore != nil {
 		info, err := a.store.Get(entityID)
 		if err != nil || info == nil {
 			return err
 		}
-		if err := a.eventStore.Add(
-			model.SubordinateEvent{
-				SubordinateID: info.ID,
-				Timestamp:     nowUnix(),
-				Type:          model.EventTypeJWKSRefreshed,
-			},
-		); err != nil {
-			log.Warn().Err(err).Str("entity_id", entityID).Msg("failed to record jwks_refreshed event")
+		recordSubordinateAuditSystemEvent(
+			a.auditStore,
+			model.EventTypeJWKSRefreshed,
+			"",
+			fmt.Sprintf("%d", info.ID),
+			info.EntityID,
+			nowUnix(),
+		)
+		if a.eventsStore != nil {
+			if err := a.eventsStore.Add(
+				model.SubordinateEvent{
+					SubordinateID: info.ID,
+					Timestamp:     nowUnix(),
+					Type:          model.SubordinateEventTypeJWKSRefreshed,
+				},
+			); err != nil {
+				log.Warn().Err(err).Str("entity_id", entityID).Msg("failed to record jwks_refreshed event")
+			}
 		}
 	}
 	return nil
@@ -194,12 +234,24 @@ func (fed *LightHouse) RefreshSubordinateJWKSFromEC(entityID string) (changed bo
 		return false, errors.Wrap(err, "failed to update stored JWKS")
 	}
 	_ = cache.Delete(internal.SubordinateStatementCacheKey(entityID))
+	message := ""
+	if m := strPtrOrNil(addedRemovedMsg(added, removed)); m != nil {
+		message = *m
+	}
+	recordSubordinateAuditSystemEvent(
+		fed.storages.AuditLog,
+		model.EventTypeJWKSRefreshed,
+		message,
+		fmt.Sprintf("%d", info.ID),
+		info.EntityID,
+		nowUnix(),
+	)
 	if fed.storages.SubordinateEvents != nil {
 		if err := fed.storages.SubordinateEvents.Add(
 			model.SubordinateEvent{
 				SubordinateID: info.ID,
 				Timestamp:     nowUnix(),
-				Type:          model.EventTypeJWKSRefreshed,
+				Type:          model.SubordinateEventTypeJWKSRefreshed,
 				Message:       strPtrOrNil(addedRemovedMsg(added, removed)),
 			},
 		); err != nil {
@@ -250,9 +302,9 @@ func addedRemovedMsg(added, removed []string) string {
 // SetupSubordinateJWKSRefresher builds and starts the subordinate JWKS
 // refresher from storage. The returned refresher must be stopped on shutdown.
 func SetupSubordinateJWKSRefresher(
-	store model.SubordinateStorageBackend, eventStore model.SubordinateEventStore,
+	store model.SubordinateStorageBackend, auditStore model.AdminEventStore, eventsStore model.SubordinateEventStore,
 ) (*oidfed.SubordinateJWKSRefresher, error) {
-	adapter := NewSubordinateJWKSRefreshStorage(store, eventStore)
+	adapter := NewSubordinateJWKSRefreshStorage(store, auditStore, eventsStore)
 	refresher, err := oidfed.NewSubordinateJWKSRefresher(adapter, oidfed.GetEntityConfiguration)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create subordinate JWKS refresher")

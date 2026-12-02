@@ -18,7 +18,29 @@ import (
 const (
 	auditMessageHeader    = "X-Audit-Message"
 	maxAuditMessageLength = 1000
+
+	// localsKeySubordinateEvents is the request-context flag set by
+	// subordinateEventsMiddleware: true on the v1 admin API (which keeps the
+	// legacy subordinate event history), false on v2 (which uses the admin
+	// audit log instead).
+	localsKeySubordinateEvents = "subordinate_events_enabled"
 )
+
+func subordinateEventsEnabled(c fiber.Ctx) bool {
+	v, _ := c.Locals(localsKeySubordinateEvents).(bool)
+	return v
+}
+
+// subordinateEventsMiddleware marks the request context with whether the
+// subordinate event history should be recorded for this admin API version.
+// v1 enables it (its /subordinates/{id}/history endpoint reads those events);
+// v2 disables it and relies on the admin audit log.
+func subordinateEventsMiddleware(enabled bool) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Locals(localsKeySubordinateEvents, enabled)
+		return c.Next()
+	}
+}
 
 // GetAuditMessage returns the trimmed X-Audit-Message request header value, if
 // present.
@@ -69,5 +91,10 @@ func RecordEventWithAudit(
 	eventType string,
 	opts ...EventOption,
 ) error {
+	// v1-only: v2 does not record the legacy subordinate history (it uses the
+	// admin audit log), so this is a no-op there.
+	if !subordinateEventsEnabled(c) {
+		return nil
+	}
 	return RecordEvent(store, subordinateID, eventType, append(opts, WithAuditMessage(c))...)
 }

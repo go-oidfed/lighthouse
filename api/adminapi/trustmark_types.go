@@ -42,6 +42,8 @@ func (h *trustMarkTypesHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, item)
 	return c.Status(fiber.StatusCreated).JSON(item)
 }
 
@@ -63,6 +65,7 @@ func (h *trustMarkTypesHandlers) update(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("trust_mark_type is required"))
 	}
 
+	before, _ := h.store().Get(trustMarkTypeID)
 	var item *model.TrustMarkType
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
@@ -91,6 +94,8 @@ func (h *trustMarkTypesHandlers) update(c fiber.Ctx) error {
 	if err != nil {
 		return h.handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	return c.JSON(item)
 }
 
@@ -113,12 +118,15 @@ func (*trustMarkTypesHandlers) updateOwnerInTx(
 }
 
 func (h *trustMarkTypesHandlers) delete(c fiber.Ctx) error {
+	before, _ := h.store().Get(c.Params("trustMarkTypeID"))
 	if err := h.store().Delete(c.Params("trustMarkTypeID")); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -127,6 +135,7 @@ func (h *trustMarkTypesHandlers) delete(c fiber.Ctx) error {
 // issuers) are managed in the same transaction as the PUT path.
 func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 	trustMarkTypeID := c.Params("trustMarkTypeID")
+	before, _ := h.store().Get(trustMarkTypeID)
 	var pb struct {
 		Description      patchJSONValue              `json:"description"`
 		TrustMarkIssuers *[]model.AddTrustMarkIssuer `json:"trust_mark_issuers"`
@@ -182,6 +191,8 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 		}
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	return c.JSON(item)
 }
 
@@ -216,12 +227,21 @@ func (h *trustMarkIssuersHandlers) set(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	issuers, err := h.store.SetIssuers(c.Params("trustMarkTypeID"), req)
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
+	issuers, err := h.store.SetIssuers(trustMarkTypeID, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	// Parent snapshot: the parent type is the audited resource for a
+	// sub-resource mutation.
+	SetAuditDataBefore(c, parentBefore)
+	parentAfter, err := h.store.Get(trustMarkTypeID)
+	if err == nil {
+		SetAuditDataAfter(c, parentAfter)
 	}
 	return c.JSON(issuers)
 }
@@ -231,12 +251,21 @@ func (h *trustMarkIssuersHandlers) add(c fiber.Ctx) error {
 	if err := c.Bind().Body(&issuer); err != nil || (issuer.Issuer == "" && issuer.IssuerID == nil) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	issuers, err := h.store.AddIssuer(c.Params("trustMarkTypeID"), issuer)
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
+	issuers, err := h.store.AddIssuer(trustMarkTypeID, issuer)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	// Parent snapshot: the parent type is the audited resource for a
+	// sub-resource mutation.
+	SetAuditDataBefore(c, parentBefore)
+	parentAfter, err := h.store.Get(trustMarkTypeID)
+	if err == nil {
+		SetAuditDataAfter(c, parentAfter)
 	}
 	return c.Status(fiber.StatusCreated).JSON(issuers)
 }
@@ -256,6 +285,8 @@ func (h *trustMarkIssuersHandlers) delete(c fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
 	}
 
+	// A sub-resource deletion captures only the parent's pre-change state.
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
 	issuers, err := h.store.DeleteIssuerByID(trustMarkTypeID, issuerID)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -263,6 +294,7 @@ func (h *trustMarkIssuersHandlers) delete(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, parentBefore)
 	return c.JSON(issuers)
 }
 
@@ -322,7 +354,9 @@ func (h *trustMarkOwnerHandlers) update(c fiber.Ctx) error {
 	if req.EntityID == "" && req.OwnerID == nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id or owner_id is required"))
 	}
-	owner, err := h.store.UpdateOwner(c.Params("trustMarkTypeID"), req)
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
+	owner, err := h.store.UpdateOwner(trustMarkTypeID, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark owner not found"))
@@ -331,6 +365,12 @@ func (h *trustMarkOwnerHandlers) update(c fiber.Ctx) error {
 			return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest("trust mark owner already exists"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	// Parent snapshot: the parent type is the audited resource for a
+	// sub-resource mutation.
+	SetAuditDataBefore(c, parentBefore)
+	if parentAfter, e := h.store.Get(trustMarkTypeID); e == nil {
+		SetAuditDataAfter(c, parentAfter)
 	}
 	return c.JSON(owner)
 }
@@ -343,7 +383,9 @@ func (h *trustMarkOwnerHandlers) create(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
-	owner, err := h.store.CreateOwner(c.Params("trustMarkTypeID"), req)
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
+	owner, err := h.store.CreateOwner(trustMarkTypeID, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
@@ -353,16 +395,26 @@ func (h *trustMarkOwnerHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// Parent snapshot: the parent type is the audited resource for a
+	// sub-resource mutation.
+	SetAuditDataBefore(c, parentBefore)
+	if parentAfter, e := h.store.Get(trustMarkTypeID); e == nil {
+		SetAuditDataAfter(c, parentAfter)
+	}
 	return c.Status(fiber.StatusCreated).JSON(owner)
 }
 
 func (h *trustMarkOwnerHandlers) delete(c fiber.Ctx) error {
-	if err := h.store.DeleteOwner(c.Params("trustMarkTypeID")); err != nil {
+	trustMarkTypeID := c.Params("trustMarkTypeID")
+	// A sub-resource deletion captures only the parent's pre-change state.
+	parentBefore, _ := h.store.Get(trustMarkTypeID)
+	if err := h.store.DeleteOwner(trustMarkTypeID); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark owner not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, parentBefore)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

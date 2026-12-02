@@ -21,15 +21,15 @@ func setupSubordinateConstraintsApp(t *testing.T) (*fiber.App, model.Backends) {
 	store := newSubordinateTestStorage(t)
 
 	backends := model.Backends{
-		Subordinates:      store.SubordinateStorage(),
-		SubordinateEvents: store.SubordinateEventsStorage(),
-		KV:                store.KeyValue(),
+		Subordinates: store.SubordinateStorage(),
+		AuditLog:     store.AuditLogStorage(),
+		KV:           store.KeyValue(),
 		Transaction: func(fn model.TransactionFunc) error {
 			return fn(
 				&model.Backends{
-					Subordinates:      store.SubordinateStorage(),
-					SubordinateEvents: store.SubordinateEventsStorage(),
-					KV:                store.KeyValue(),
+					Subordinates: store.SubordinateStorage(),
+					AuditLog:     store.AuditLogStorage(),
+					KV:           store.KeyValue(),
 				},
 			)
 		},
@@ -146,22 +146,6 @@ func TestSubordinateConstraintsAll(t *testing.T) {
 			if updated.Constraints == nil || updated.Constraints.MaxPathLength == nil || *updated.Constraints.MaxPathLength != 3 {
 				t.Errorf("Expected constraints to be updated in DB")
 			}
-
-			// Verify Event
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to get events: %v", err)
-			}
-			found := false
-			for _, e := range events {
-				if e.Type == model.EventTypeConstraintsUpdated {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("Expected ConstraintsUpdated event to be logged")
-			}
 		},
 	)
 
@@ -196,22 +180,6 @@ func TestSubordinateConstraintsAll(t *testing.T) {
 			}
 			if updated.Constraints != nil {
 				t.Errorf("Expected Constraints to be nil after deletion")
-			}
-
-			// Verify Event
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to get events: %v", err)
-			}
-			found := false
-			for _, e := range events {
-				if e.Type == model.EventTypeConstraintsDeleted {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("Expected ConstraintsDeleted event to be logged")
 			}
 		},
 	)

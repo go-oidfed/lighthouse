@@ -69,6 +69,7 @@ func handlePutSubordinateJWKS(storages model.Backends) fiber.Handler {
 		}
 
 		var result *model.JWKS
+		var before, after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(func(tx *model.Backends) error {
 			// Verify subordinate exists
 			info, err := tx.Subordinates.GetByDBID(id)
@@ -78,18 +79,26 @@ func handlePutSubordinateJWKS(storages model.Backends) fiber.Handler {
 			if info == nil {
 				return model.NotFoundError("subordinate not found")
 			}
+			before = info
 
 			updatedJWKS, err := tx.Subordinates.UpdateJWKSByDBID(id, body)
 			if err != nil {
 				return err
 			}
 			result = updatedJWKS
+			after, err = tx.Subordinates.GetByDBID(id)
+			if err != nil {
+				return err
+			}
 			// Record JWKS replaced event
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeJWKSReplaced, WithActor(GetActor(c)))
+
 		})
 		if err != nil {
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -113,6 +122,7 @@ func handlePostSubordinateJWK(storages model.Backends) fiber.Handler {
 		}
 
 		var result *model.JWKS
+		var before, after *model.ExtendedSubordinateInfo
 		err = storages.InTransaction(func(tx *model.Backends) error {
 			info, err := tx.Subordinates.GetByDBID(id)
 			if err != nil {
@@ -121,6 +131,7 @@ func handlePostSubordinateJWK(storages model.Backends) fiber.Handler {
 			if info == nil {
 				return model.NotFoundError("subordinate not found")
 			}
+			before = info
 
 			// Initialize JWKS if nil
 			if info.JWKS.Keys.Set == nil {
@@ -136,13 +147,20 @@ func handlePostSubordinateJWK(storages model.Backends) fiber.Handler {
 				return err
 			}
 			result = updatedJWKS
+			after, err = tx.Subordinates.GetByDBID(id)
+			if err != nil {
+				return err
+			}
 			// Record JWK added event
 			kid, _ := key.KeyID()
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeJWKAdded, WithMessage("key added: "+kid), WithActor(GetActor(c)))
+
 		})
 		if err != nil {
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.Status(fiber.StatusCreated).JSON(result)
 	}
 }
@@ -152,6 +170,7 @@ func handleDeleteSubordinateJWK(storages model.Backends) fiber.Handler {
 		id := c.Params("subordinateID")
 		kid := c.Params("kid")
 
+		var before *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(func(tx *model.Backends) error {
 			info, err := tx.Subordinates.GetByDBID(id)
 			if err != nil {
@@ -160,6 +179,7 @@ func handleDeleteSubordinateJWK(storages model.Backends) fiber.Handler {
 			if info == nil {
 				return model.NotFoundError("subordinate not found")
 			}
+			before = info
 
 			if info.JWKS.Keys.Set == nil {
 				return nil // Nothing to delete
@@ -187,10 +207,12 @@ func handleDeleteSubordinateJWK(storages model.Backends) fiber.Handler {
 			}
 			// Record JWK removed event
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeJWKRemoved, WithMessage("key removed: "+kid), WithActor(GetActor(c)))
+
 		})
 		if err != nil {
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

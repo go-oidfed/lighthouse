@@ -10,7 +10,7 @@ import (
 
 type fakeDialector string
 
-func (d fakeDialector) Name() string                                   { return string(d) }
+func (d fakeDialector) Name() string                                 { return string(d) }
 func (fakeDialector) Initialize(*gorm.DB) error                      { return nil }
 func (fakeDialector) Migrator(*gorm.DB) gorm.Migrator                { return nil }
 func (fakeDialector) DataTypeOf(*schema.Field) string                { return "" }

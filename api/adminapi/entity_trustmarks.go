@@ -73,6 +73,7 @@ func registerEntityTrustMarks(
 			if err != nil {
 				return handleStoreError(c, err, "trust mark not found")
 			}
+			SetAuditDataAfter(c, item)
 			invalidateConfigs()
 			return c.Status(fiber.StatusCreated).JSON(item)
 		},
@@ -96,10 +97,14 @@ func registerEntityTrustMarks(
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			item, err := store.Update(c.Params("trustMarkID"), req)
+			id := c.Params("trustMarkID")
+			before, _ := store.Get(id)
+			item, err := store.Update(id, req)
 			if err != nil {
 				return handleStoreError(c, err, "trust mark not found")
 			}
+			SetAuditDataBefore(c, before)
+			SetAuditDataAfter(c, item)
 			invalidateConfigs()
 			return c.JSON(item)
 		},
@@ -112,10 +117,14 @@ func registerEntityTrustMarks(
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			item, err := store.Patch(c.Params("trustMarkID"), req)
+			id := c.Params("trustMarkID")
+			before, _ := store.Get(id)
+			item, err := store.Patch(id, req)
 			if err != nil {
 				return handleStoreError(c, err, "trust mark not found")
 			}
+			SetAuditDataBefore(c, before)
+			SetAuditDataAfter(c, item)
 			invalidateConfigs()
 			return c.JSON(item)
 		},
@@ -124,9 +133,12 @@ func registerEntityTrustMarks(
 	// DELETE /:trustMarkID - Delete a trust mark
 	withCacheWipe.Delete(
 		"/:trustMarkID", func(c fiber.Ctx) error {
-			if err := store.Delete(c.Params("trustMarkID")); err != nil {
+			id := c.Params("trustMarkID")
+			before, _ := store.Get(id)
+			if err := store.Delete(id); err != nil {
 				return handleStoreError(c, err, "trust mark not found")
 			}
+			SetAuditDataBefore(c, before)
 			invalidateConfigs()
 			return c.SendStatus(fiber.StatusNoContent)
 		},

@@ -60,22 +60,28 @@ func (h *subordinateConstraintsHandlers) putAll(c fiber.Ctx) error {
 		return writeBadRequest(c, "max_path_length must be >= 0")
 	}
 
+	var before, after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			info.Constraints = &body
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)))
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(body)
 }
 
@@ -89,12 +95,14 @@ func (h *subordinateConstraintsHandlers) patchAll(c fiber.Ctx) error {
 		return writeBadBody(c)
 	}
 	var result *oidfed.ConstraintSpecification
+	var before, after *model.ExtendedSubordinateInfo
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			merged, err := mergePatchObject(info.Constraints, patch)
 			if err != nil {
 				return err
@@ -104,20 +112,25 @@ func (h *subordinateConstraintsHandlers) patchAll(c fiber.Ctx) error {
 				return err
 			}
 			result = merged
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(result)
 }
 
 func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 	var result *oidfed.ConstraintSpecification
+	var before, after *model.ExtendedSubordinateInfo
 	store := &generalConstraintsStore{kv: h.storages.KV}
 
 	err := h.storages.InTransaction(
@@ -126,6 +139,7 @@ func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 			if err != nil {
 				return err
 			}
+			before = info
 			general, found, err := store.load()
 			if err != nil {
 				return err
@@ -139,37 +153,45 @@ func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 				return err
 			}
 			result = info.Constraints
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("copied from general"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
 func (h *subordinateConstraintsHandlers) deleteAll(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			info.Constraints = nil
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithActor(GetActor(c)))
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -197,12 +219,14 @@ func (h *subordinateConstraintsHandlers) putMaxPathLength(c fiber.Ctx) error {
 		return writeBadRequest(c, "max_path_length must be >= 0")
 	}
 
+	var before, after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			if info.Constraints == nil {
 				info.Constraints = &oidfed.ConstraintSpecification{}
 			}
@@ -210,21 +234,26 @@ func (h *subordinateConstraintsHandlers) putMaxPathLength(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("max_path_length"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(mpl)
 }
 
 func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -232,6 +261,7 @@ func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error 
 				return err
 			}
 			if info.Constraints != nil {
+				before = info
 				info.Constraints.MaxPathLength = nil
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
@@ -240,6 +270,7 @@ func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error 
 					tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("max_path_length"),
 					WithActor(GetActor(c)),
 				)
+
 			}
 			return nil
 		},
@@ -247,6 +278,7 @@ func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error 
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -268,12 +300,14 @@ func (h *subordinateConstraintsHandlers) putNamingConstraints(c fiber.Ctx) error
 		return writeBadBody(c)
 	}
 
+	var before, after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			if info.Constraints == nil {
 				info.Constraints = &oidfed.ConstraintSpecification{}
 			}
@@ -281,21 +315,26 @@ func (h *subordinateConstraintsHandlers) putNamingConstraints(c fiber.Ctx) error
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("naming_constraints"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(body)
 }
 
 func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -303,6 +342,7 @@ func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) er
 				return err
 			}
 			if info.Constraints != nil {
+				before = info
 				info.Constraints.NamingConstraints = nil
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
@@ -311,6 +351,7 @@ func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) er
 					tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("naming_constraints"),
 					WithActor(GetActor(c)),
 				)
+
 			}
 			return nil
 		},
@@ -318,6 +359,7 @@ func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) er
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -340,12 +382,14 @@ func (h *subordinateConstraintsHandlers) putAllowedEntityTypes(c fiber.Ctx) erro
 	}
 
 	var result []string
+	var before, after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			if info.Constraints == nil {
 				info.Constraints = &oidfed.ConstraintSpecification{}
 			}
@@ -354,15 +398,19 @@ func (h *subordinateConstraintsHandlers) putAllowedEntityTypes(c fiber.Ctx) erro
 				return err
 			}
 			result = info.Constraints.AllowedEntityTypes
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(result)
 }
 
@@ -374,17 +422,20 @@ func (h *subordinateConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) err
 	entityType := string(c.Body())
 
 	var result []string
+	var before, after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before = info
 			if info.Constraints == nil {
 				info.Constraints = &oidfed.ConstraintSpecification{}
 			}
 			if slices.Contains(info.Constraints.AllowedEntityTypes, entityType) {
 				result = info.Constraints.AllowedEntityTypes
+				after = info
 				return nil
 			}
 			info.Constraints.AllowedEntityTypes = append(info.Constraints.AllowedEntityTypes, entityType)
@@ -392,15 +443,19 @@ func (h *subordinateConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) err
 				return err
 			}
 			result = info.Constraints.AllowedEntityTypes
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsUpdated, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
@@ -409,6 +464,7 @@ func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) er
 	entityType := c.Params("entityType")
 
 	var result []string
+	var before *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -419,6 +475,7 @@ func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) er
 				result = nil
 				return nil
 			}
+			before = info
 			updated := make([]string, 0, len(info.Constraints.AllowedEntityTypes))
 			removed := false
 			for _, t := range info.Constraints.AllowedEntityTypes {
@@ -430,6 +487,7 @@ func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) er
 			}
 			if !removed {
 				result = info.Constraints.AllowedEntityTypes
+				before = nil
 				return nil
 			}
 			info.Constraints.AllowedEntityTypes = updated
@@ -441,11 +499,13 @@ func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) er
 				tx.SubordinateEvents, info.ID, model.EventTypeConstraintsDeleted, WithMessage("allowed_entity_types"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	if result == nil {
 		return c.SendStatus(fiber.StatusNoContent)
 	}

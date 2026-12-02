@@ -49,6 +49,8 @@ func (h *trustMarkSpecHandlers) create(c fiber.Ctx) error {
 	if err != nil {
 		return h.handleError(c, err)
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -70,11 +72,14 @@ func (h *trustMarkSpecHandlers) update(c fiber.Ctx) error {
 	}
 	specID := c.Params("trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	updated, err := h.store.Update(specID, &spec)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType, updated.TrustMarkType)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -85,21 +90,27 @@ func (h *trustMarkSpecHandlers) patch(c fiber.Ctx) error {
 	}
 	specID := c.Params("trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	patched, err := h.store.Patch(specID, updates)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType, patched.TrustMarkType)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, patched)
 	return c.JSON(patched)
 }
 
 func (h *trustMarkSpecHandlers) delete(c fiber.Ctx) error {
 	specID := c.Params("trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	if err := h.store.Delete(specID); err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType)
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -185,6 +196,8 @@ func (h *trustMarkSubjectHandlers) create(c fiber.Ctx) error {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, created.EntityID)
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -209,11 +222,14 @@ func (h *trustMarkSubjectHandlers) update(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
 	oldEntityID := h.entityID(specID, subjectID)
+	before, _ := h.store.GetSubject(specID, subjectID)
 	updated, err := h.store.UpdateSubject(specID, subjectID, &subject)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, oldEntityID, updated.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -283,6 +299,8 @@ func (h *trustMarkSubjectHandlers) patch(c fiber.Ctx) error {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, existing)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -290,10 +308,13 @@ func (h *trustMarkSubjectHandlers) delete(c fiber.Ctx) error {
 	specID := c.Params("trustMarkSpecID")
 	subjectID := c.Params("trustMarkSubjectID")
 	oldEntityID := h.entityID(specID, subjectID)
+	before, _ := h.store.GetSubject(specID, subjectID)
 	if err := h.store.DeleteSubject(specID, subjectID); err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, oldEntityID)
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -309,11 +330,14 @@ func (h *trustMarkSubjectHandlers) updateStatus(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 	}
+	before, _ := h.store.GetSubject(specID, subjectID)
 	updated, err := h.store.ChangeSubjectStatus(specID, subjectID, status)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -352,6 +376,8 @@ func (h *trustMarkSubjectHandlers) putAdditionalClaims(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, subject)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated.AdditionalClaims)
 }
 
@@ -387,6 +413,8 @@ func (h *trustMarkSubjectHandlers) copyAdditionalClaims(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, subject)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated.AdditionalClaims)
 }
 

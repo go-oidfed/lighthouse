@@ -62,6 +62,7 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 		}
 
 		var result *oidfed.Metadata
+		var before, after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -72,10 +73,12 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				info.Metadata = &body
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
+				after = info
 				// Record metadata update event within transaction
 				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithActor(GetActor(c)),
@@ -93,6 +96,8 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -109,12 +114,14 @@ func handlePatchSubordinateMetadata(storages model.Backends) fiber.Handler {
 		}
 
 		var result *oidfed.Metadata
+		var before, after *model.ExtendedSubordinateInfo
 		err = storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 				if err != nil {
 					return err
 				}
+				before = cloneSubordinateInfo(info)
 				merged, err := mergePatchObject(info.Metadata, patch)
 				if err != nil {
 					return err
@@ -123,6 +130,7 @@ func handlePatchSubordinateMetadata(storages model.Backends) fiber.Handler {
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
+				after = info
 				result = merged
 				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithActor(GetActor(c)),
@@ -136,6 +144,8 @@ func handlePatchSubordinateMetadata(storages model.Backends) fiber.Handler {
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -165,6 +175,7 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 		}
 
 		var result map[string]any
+		var before, after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -175,6 +186,7 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				if info.Metadata == nil {
 					info.Metadata = &oidfed.Metadata{}
 				}
@@ -182,6 +194,7 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
+				after = info
 				// Record metadata update event within transaction
 				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage("entity type: "+et),
@@ -200,6 +213,8 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -214,6 +229,7 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 		}
 
 		var result map[string]any
+		var before, after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -224,6 +240,7 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				if info.Metadata == nil {
 					info.Metadata = &oidfed.Metadata{}
 				}
@@ -236,6 +253,7 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
+				after = info
 				// Record metadata update event within transaction
 				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage("entity type: "+et),
@@ -254,6 +272,8 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -263,6 +283,7 @@ func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Ha
 		id := c.Params("subordinateID")
 		et := c.Params("entityType")
 
+		var before *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -273,6 +294,7 @@ func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Ha
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				if getEntityMetadata(info.Metadata, et) == nil {
 					return model.NotFoundError("metadata not found")
 				}
@@ -297,6 +319,7 @@ func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Ha
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }
@@ -333,6 +356,7 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 
 		var result any
 		var created bool
+		var before, after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -343,6 +367,7 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				created = false
 				if info.Metadata == nil {
 					info.Metadata = &oidfed.Metadata{}
@@ -360,6 +385,7 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 				if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 					return err
 				}
+				after = info
 				// Record metadata update event within transaction
 				if err := RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeMetadataUpdated, WithMessage(et+"."+claim),
@@ -378,6 +404,8 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		if created {
 			return c.Status(fiber.StatusCreated).JSON(result)
 		}
@@ -391,6 +419,7 @@ func handleDeleteSubordinateMetadataClaim(storages model.Backends) fiber.Handler
 		et := c.Params("entityType")
 		claim := c.Params("claim")
 
+		var before *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -401,6 +430,7 @@ func handleDeleteSubordinateMetadataClaim(storages model.Backends) fiber.Handler
 					return model.NotFoundError("subordinate not found")
 				}
 
+				before = cloneSubordinateInfo(info)
 				m := getEntityMetadata(info.Metadata, et)
 				if m == nil {
 					return model.NotFoundError("metadata not found")
@@ -430,6 +460,24 @@ func handleDeleteSubordinateMetadataClaim(storages model.Backends) fiber.Handler
 			}
 			return writeServerError(c, err)
 		}
+		SetAuditDataBefore(c, before)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
+}
+
+// cloneSubordinateInfo returns a deep copy of info so a pre-mutation snapshot
+// of a subordinate can be captured before an in-place mutation (data_before).
+// On a marshal failure it falls back to a shallow copy rather than losing the
+// snapshot entirely.
+func cloneSubordinateInfo(info *model.ExtendedSubordinateInfo) *model.ExtendedSubordinateInfo {
+	if info == nil {
+		return nil
+	}
+	clone := *info
+	if b, err := json.Marshal(info); err == nil {
+		if err := json.Unmarshal(b, &clone); err == nil {
+			return &clone
+		}
+	}
+	return &clone
 }

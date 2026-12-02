@@ -328,3 +328,42 @@ func requestSchema(op map[string]any) string {
 	}
 	return ""
 }
+
+// TestOpenAPIV1KeepsLegacyHistory verifies the v1 spec retains the legacy
+// subordinate history endpoint + schemas (v1 keeps its old behavior) and does
+// NOT advertise the v2 audit log.
+func TestOpenAPIV1KeepsLegacyHistory(t *testing.T) {
+	raw, err := assets.ReadFile("openapi.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	// The subordinate history endpoint and its schemas are retained.
+	if _, ok := paths["/api/v1/admin/subordinates/{subordinateID}/history"]; !ok {
+		t.Error("v1 spec must keep the subordinate history endpoint")
+	}
+	op := pathOp(paths, "/api/v1/admin/subordinates/{subordinateID}/history", "get")
+	if op == nil {
+		t.Fatal("v1 spec missing GET /api/v1/admin/subordinates/{subordinateID}/history")
+	}
+	for _, name := range []string{"SubordinateEvent", "SubordinateHistory"} {
+		if _, ok := schemas[name]; !ok {
+			t.Errorf("v1 spec must retain schema %s", name)
+		}
+	}
+
+	// The audit log is v2-only; v1 must not advertise it.
+	if _, ok := paths["/api/v1/admin/auditlog"]; ok {
+		t.Error("v1 spec must not advertise GET /auditlog (v2-only)")
+	}
+	if _, ok := schemas["AuditLog"]; ok {
+		t.Error("v1 spec must not advertise AuditLog")
+	}
+}

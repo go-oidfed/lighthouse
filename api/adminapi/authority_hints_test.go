@@ -35,6 +35,9 @@ func (m *mockAuthorityHintsStore) Create(item smodel.AddAuthorityHint) (*smodel.
 }
 
 func (m *mockAuthorityHintsStore) Get(ident string) (*smodel.AuthorityHint, error) {
+	if m.getFn == nil {
+		return nil, errors.New("getFn not configured")
+	}
 	return m.getFn(ident)
 }
 

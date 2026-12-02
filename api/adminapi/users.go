@@ -44,6 +44,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			SetAuditDataAfter(c, u)
 			return c.Status(fiber.StatusCreated).JSON(u)
 		},
 	)
@@ -60,6 +61,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
+			before, _ := users.Get(username)
 			u, err := users.Update(username, req.DisplayName, req.Password, req.Disabled)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -67,6 +69,8 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			SetAuditDataBefore(c, before)
+			SetAuditDataAfter(c, u)
 			return c.JSON(u)
 		},
 	)
@@ -88,12 +92,14 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 	g.Delete(
 		"/:username", func(c fiber.Ctx) error {
 			username := c.Params("username")
+			before, _ := users.Get(username)
 			if err := users.Delete(username); err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("user not found"))
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			SetAuditDataBefore(c, before)
 			return c.SendStatus(fiber.StatusNoContent)
 		},
 	)

@@ -16,9 +16,14 @@ import (
 // error) is recorded with outcome "error", otherwise "success". Reads are not
 // captured. An audit-write failure never fails the request — it is logged and
 // the response proceeds as normal.
+//
+// For every route the entry can carry data_before/data_after: handlers store
+// the resource snapshots on the request context (SetAuditDataBefore/
+// SetAuditDataAfter) and the middleware reads them back. Routes whose handlers
+// do not provide snapshots simply have those fields omitted.
 func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if !isAuditMutating(c.Method()) {
+		if store == nil || !isAuditMutating(c.Method()) {
 			return c.Next()
 		}
 
@@ -57,6 +62,16 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 			resourceType, eventType, resourceID = deriveAuditFromPath(c.Path(), method)
 		}
 
+		// data_before / data_after come from the handler (SetAuditDataBefore/
+		// SetAuditDataAfter); absent when the handler set none.
+		var dataBefore, dataAfter []byte
+		if v, ok := c.Locals(localsKeyAuditDataBefore).([]byte); ok {
+			dataBefore = v
+		}
+		if v, ok := c.Locals(localsKeyAuditDataAfter).([]byte); ok {
+			dataAfter = v
+		}
+
 		event := model.AdminEvent{
 			Timestamp:    time.Now().Unix(),
 			Type:         eventType,
@@ -69,6 +84,8 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 			HTTPMethod:   method,
 			HTTPPath:     c.Path(),
 			RequestID:    requestID,
+			DataBefore:   dataBefore,
+			DataAfter:    dataAfter,
 		}
 		if aerr := store.Add(event); aerr != nil {
 			// Never fail the request because the audit write failed.

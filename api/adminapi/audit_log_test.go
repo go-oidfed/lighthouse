@@ -76,6 +76,9 @@ func auditE2EApp(t *testing.T) (*fiber.App, testBackends) {
 	}
 	app := fiber.New()
 	app.Use(actorMiddleware(ActorConfig{}))
+	// Handlers provide data_before/data_after via the request context; the
+	// middleware reads them back. The status route below simulates a real
+	// handler snapshotting the subordinate state.
 	app.Use(auditMiddleware(backends.AuditLog))
 	app.Use(auditMessageMiddleware())
 
@@ -86,13 +89,26 @@ func auditE2EApp(t *testing.T) (*fiber.App, testBackends) {
 		return c.SendStatus(http.StatusOK)
 	})
 	app.Put("/subordinates/:subordinateID/status", func(c fiber.Ctx) error {
+		// A real handler snapshots the subordinate before/after the change.
+		if info, err := backends.Subordinates.GetByDBID(c.Params("subordinateID")); err == nil && info != nil {
+			SetAuditDataBefore(c, info)
+			SetAuditDataAfter(c, info)
+		}
 		return c.SendStatus(http.StatusNoContent)
 	})
 	app.Put("/keys/:kid", func(c fiber.Ctx) error {
 		// A failed (conflict) mutation: HTTP 409.
 		return c.Status(http.StatusConflict).JSON(fiber.Map{"error": "exists"})
 	})
+	// A non-subordinate mutation whose handler provides its own snapshots.
+	app.Put("/trust-anchors/:id", func(c fiber.Ctx) error {
+		SetAuditDataBefore(c, map[string]any{"entity_id": "https://ta.example.org"})
+		SetAuditDataAfter(c, map[string]any{"entity_id": "https://ta.example.org", "enabled": true})
+		return c.SendStatus(http.StatusNoContent)
+	})
+	// A subordinate mutation whose handler provides its own snapshot.
 	app.Patch("/subordinates/:subordinateID", func(c fiber.Ctx) error {
+		SetAuditDataBefore(c, map[string]any{"handler": "override"})
 		return c.JSON(fiber.Map{"error": "conflict"})
 	})
 	app.Delete("/trust-anchors/:id", func(c fiber.Ctx) error {
@@ -269,6 +285,135 @@ func TestAuditLogErrorOutcome(t *testing.T) {
 	}
 	if got.Pagination.Total != 0 {
 		t.Errorf("success entries = %d, want 0 (fresh app, only errors sent)", got.Pagination.Total)
+	}
+}
+
+// TestAuditLogDataCapture verifies subordinate mutations capture the
+// subordinate's state as data_before/data_after.
+func TestAuditLogDataCapture(t *testing.T) {
+	t.Parallel()
+	app, backends := auditE2EApp(t)
+	if err := backends.Subordinates.Add(
+		model.ExtendedSubordinateInfo{
+			BasicSubordinateInfo: model.BasicSubordinateInfo{
+				EntityID: "https://audit-data.example.org",
+				Status:   model.StatusActive,
+			},
+		},
+	); err != nil {
+		t.Fatalf("seed subordinate: %v", err)
+	}
+	saved, err := backends.Subordinates.Get("https://audit-data.example.org")
+	if err != nil {
+		t.Fatalf("get subordinate: %v", err)
+	}
+
+	if resp, _ := doRequest(
+		t, app, httptest.NewRequest("PUT", fmt.Sprintf("/subordinates/%d/status", saved.ID), http.NoBody),
+	); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status status = %d", resp.StatusCode)
+	}
+
+	body := doAuditLog(t, app, "?type=subordinate_status_replaced")
+	var got auditListResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(got.Events) != 1 {
+		t.Fatalf("events = %d, want 1", len(got.Events))
+	}
+	e := got.Events[0]
+	if e.ResourceID != fmt.Sprintf("%d", saved.ID) {
+		t.Errorf("resource_id = %q, want %d", e.ResourceID, saved.ID)
+	}
+	if len(e.DataBefore) == 0 {
+		t.Error("data_before must be captured")
+	}
+	var before map[string]any
+	if err := json.Unmarshal(e.DataBefore, &before); err != nil {
+		t.Fatalf("parse data_before: %v", err)
+	}
+	if before["entity_id"] != "https://audit-data.example.org" {
+		t.Errorf("data_before.entity_id = %v", before["entity_id"])
+	}
+	if len(e.DataAfter) == 0 {
+		t.Error("data_after must be captured")
+	}
+}
+
+// TestAuditLogHandlerProvidedData verifies handlers provide data_before/
+// data_after for any route type (here a trust anchor), and that a subordinate
+// route's entry carries that handler's snapshot.
+func TestAuditLogHandlerProvidedData(t *testing.T) {
+	t.Parallel()
+	app, backends := auditE2EApp(t)
+	if err := backends.Subordinates.Add(
+		model.ExtendedSubordinateInfo{
+			BasicSubordinateInfo: model.BasicSubordinateInfo{
+				EntityID: "https://audit-override.example.org",
+				Status:   model.StatusActive,
+			},
+		},
+	); err != nil {
+		t.Fatalf("seed subordinate: %v", err)
+	}
+	saved, err := backends.Subordinates.Get("https://audit-override.example.org")
+	if err != nil {
+		t.Fatalf("get subordinate: %v", err)
+	}
+
+	// Non-subordinate route with handler-provided snapshots.
+	if resp, _ := doRequest(
+		t, app, httptest.NewRequest("PUT", "/trust-anchors/9", http.NoBody),
+	); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("ta put status = %d", resp.StatusCode)
+	}
+	// Subordinate route whose handler provides its own snapshot.
+	if resp, _ := doRequest(
+		t, app, httptest.NewRequest("PATCH", fmt.Sprintf("/subordinates/%d", saved.ID), http.NoBody),
+	); resp.StatusCode != http.StatusOK {
+		t.Fatalf("sub patch status = %d", resp.StatusCode)
+	}
+
+	var got auditListResponse
+	body := doAuditLog(t, app, "?type=replaced&resource_type=trust_anchor")
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(got.Events) != 1 {
+		t.Fatalf("ta entries = %d, want 1", len(got.Events))
+	}
+	e := got.Events[0]
+	var before, after map[string]any
+	if err := json.Unmarshal(e.DataBefore, &before); err != nil {
+		t.Fatalf("parse data_before: %v", err)
+	}
+	if before["entity_id"] != "https://ta.example.org" {
+		t.Errorf("data_before.entity_id = %v", before["entity_id"])
+	}
+	if err := json.Unmarshal(e.DataAfter, &after); err != nil {
+		t.Fatalf("parse data_after: %v", err)
+	}
+	if after["enabled"] != true {
+		t.Errorf("data_after.enabled = %v", after["enabled"])
+	}
+
+	// The subordinate PATCH entry must carry the handler's snapshot, not the
+	// middleware's DB re-read.
+	body = doAuditLog(t, app, "?type=updated&resource_type=subordinate")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(got.Events) != 1 {
+		t.Fatalf("sub entries = %d, want 1", len(got.Events))
+	}
+	var override map[string]any
+	if err := json.Unmarshal(got.Events[0].DataBefore, &override); err != nil {
+		t.Fatalf("parse data_before: %v", err)
+	}
+	if override["handler"] != "override" {
+		t.Errorf("data_before = %v, want handler-provided override", override)
 	}
 }
 

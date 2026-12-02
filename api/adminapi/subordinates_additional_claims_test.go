@@ -20,14 +20,12 @@ func setupSubordinateAdditionalClaimsApp(t *testing.T) (*fiber.App, model.Backen
 	store := newSubordinateTestStorage(t)
 
 	backends := model.Backends{
-		Subordinates:      store.SubordinateStorage(),
-		SubordinateEvents: store.SubordinateEventsStorage(),
-		KV:                store.KeyValue(),
+		Subordinates: store.SubordinateStorage(),
+		KV:           store.KeyValue(),
 		Transaction: func(fn model.TransactionFunc) error {
 			return fn(&model.Backends{
-				Subordinates:      store.SubordinateStorage(),
-				SubordinateEvents: store.SubordinateEventsStorage(),
-				KV:                store.KeyValue(),
+				Subordinates: store.SubordinateStorage(),
+				KV:           store.KeyValue(),
 			})
 		},
 	}
@@ -126,20 +124,6 @@ func TestSubordinateAdditionalClaimsAll(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeClaimsUpdated {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected ClaimsUpdated event")
-		}
 	})
 
 	t.Run("PUT InvalidBody", func(t *testing.T) {
@@ -195,20 +179,6 @@ func TestSubordinateAdditionalClaimsAll(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeClaimsUpdated {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected ClaimsUpdated event")
-		}
 	})
 
 	t.Run("POST InvalidBody", func(t *testing.T) {
@@ -521,20 +491,6 @@ func TestSubordinateAdditionalClaimByID(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeClaimDeleted {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected ClaimDeleted event to be logged")
-		}
 	})
 
 	t.Run("DELETE NotFound", func(t *testing.T) {

@@ -30,25 +30,113 @@ func (mockLighthouseController) ReloadEndpointsFromDB() error { return nil }
 func (mockLighthouseController) CanIssueTrustMarks() bool     { return false }
 
 // setupTrustAnchorApp creates a Fiber app with the trust anchor admin endpoints
-// backed by an in-memory SQLite database.
-func setupTrustAnchorApp(t *testing.T) (*fiber.App, model.TrustAnchorStore) {
+// backed by an in-memory SQLite database. The audit capture middleware is
+// mounted and the audit store returned so tests can assert audit entries.
+func setupTrustAnchorApp(t *testing.T) (*fiber.App, model.TrustAnchorStore, model.AdminEventStore) {
 	t.Helper()
 	store := newSubordinateTestStorage(t)
 	return setupTrustAnchorAppWithStorage(t, store)
 }
 
-func setupTrustAnchorAppWithStorage(t *testing.T, store *storage.Storage) (*fiber.App, model.TrustAnchorStore) {
+func setupTrustAnchorAppWithStorage(
+	t *testing.T, store *storage.Storage,
+) (*fiber.App, model.TrustAnchorStore, model.AdminEventStore) {
 	t.Helper()
 	app := fiber.New()
+	auditLog := store.AuditLogStorage()
+	app.Use(auditMiddleware(auditLog))
 	taStore := storage.NewTrustAnchorStorage(store.DB())
 	registerTrustAnchors(app.Group("/api/v1/admin"), taStore, mockLighthouseController{})
-	return app, taStore
+	return app, taStore, auditLog
+}
+
+// TestTrustAnchorAuditData verifies the real trust anchor handlers provide
+// data_before/data_after for create/update/delete via the request context.
+func TestTrustAnchorAuditData(t *testing.T) {
+	t.Parallel()
+	app, _, auditLog := setupTrustAnchorApp(t)
+
+	created := auditSeedTA(t, app, "https://audit-ta-a.example.org")
+
+	putReq := httptest.NewRequest(
+		"PUT", fmt.Sprintf("/api/v1/admin/trust-anchors/%d", created.ID),
+		strings.NewReader(`{"entity_id":"https://audit-ta-b.example.org"}`),
+	)
+	putReq.Header.Set("Content-Type", "application/json")
+	if resp, respBody := doRequest(t, app, putReq); resp.StatusCode != http.StatusOK {
+		t.Fatalf("put status = %d: %s", resp.StatusCode, respBody)
+	}
+	if resp, respBody := doRequest(
+		t, app,
+		httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/admin/trust-anchors/%d", created.ID), http.NoBody),
+	); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete status = %d: %s", resp.StatusCode, respBody)
+	}
+
+	resType := "trust_anchor"
+	events, _, err := auditLog.List(model.AuditLogQueryOpts{ResourceType: &resType})
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	// Newest first: deleted, replaced (the seed create is also present).
+	if len(events) < 2 {
+		t.Fatalf("audit entries = %d, want >= 2", len(events))
+	}
+	deleted := events[0]
+	if deleted.Type != model.EventTypeDeleted {
+		t.Errorf("delete entry type = %q, want deleted", deleted.Type)
+	}
+	var before map[string]any
+	if err := json.Unmarshal(deleted.DataBefore, &before); err != nil {
+		t.Fatalf("delete data_before: %v", err)
+	}
+	if before["entity_id"] != "https://audit-ta-b.example.org" {
+		t.Errorf("delete data_before.entity_id = %v", before["entity_id"])
+	}
+	if len(deleted.DataAfter) != 0 {
+		t.Errorf("delete data_after must be empty, got %s", deleted.DataAfter)
+	}
+
+	replaced := events[1]
+	if replaced.Type != model.EventTypeReplaced {
+		t.Errorf("replace entry type = %q, want replaced", replaced.Type)
+	}
+	var rb, ra map[string]any
+	if err := json.Unmarshal(replaced.DataBefore, &rb); err != nil {
+		t.Fatalf("replace data_before: %v", err)
+	}
+	if rb["entity_id"] != "https://audit-ta-a.example.org" {
+		t.Errorf("replace data_before.entity_id = %v", rb["entity_id"])
+	}
+	if err := json.Unmarshal(replaced.DataAfter, &ra); err != nil {
+		t.Fatalf("replace data_after: %v", err)
+	}
+	if ra["entity_id"] != "https://audit-ta-b.example.org" {
+		t.Errorf("replace data_after.entity_id = %v", ra["entity_id"])
+	}
+}
+
+// auditSeedTA creates a trust anchor via the admin API and returns it.
+func auditSeedTA(t *testing.T, app *fiber.App, entityID string) *model.TrustAnchor {
+	t.Helper()
+	body := fmt.Sprintf(`{"entity_id":%q}`, entityID)
+	req := httptest.NewRequest("POST", "/api/v1/admin/trust-anchors", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d: %s", resp.StatusCode, respBody)
+	}
+	var ta model.TrustAnchor
+	if err := json.Unmarshal(respBody, &ta); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return &ta
 }
 
 func TestTrustAnchorGetUpdateDelete(t *testing.T) {
 	t.Parallel()
 
-	app, store := setupTrustAnchorApp(t)
+	app, store, _ := setupTrustAnchorApp(t)
 
 	created, err := store.Create(model.AddTrustAnchor{
 		EntityID:         "https://ta.example.org",
@@ -196,7 +284,7 @@ func TestOpenAPIAuthTrustAnchors(t *testing.T) {
 // (merge-patch): only provided fields change, and it resolves by numeric ID.
 func TestTrustAnchorPatch(t *testing.T) {
 	t.Parallel()
-	app, _ := setupTrustAnchorApp(t)
+	app, _, _ := setupTrustAnchorApp(t)
 
 	// Seed via the API.
 	body := `{"entity_id":"https://ta-patch.example.org","enable_jwks_update":true,"key_poll_interval":600}`

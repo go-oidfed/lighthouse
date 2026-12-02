@@ -6,14 +6,26 @@ import "encoding/json"
 // HTTP method and (for nested routes) the resource + nested segments; system
 // events (not tied to a request) use explicit types such as
 // EventTypeJWKSRefreshed.
-//
-// The base verb types "created"/"updated"/"deleted" reuse the subordinate
-// event constants declared in events.go (same string values); the subordinate
-// event log they come from is removed in part 5b and the constants are
-// consolidated here.
 const (
+	// EventTypeCreated is recorded for a successful POST (creation).
+	EventTypeCreated = "created"
 	// EventTypeReplaced is recorded for a successful PUT (full replace).
 	EventTypeReplaced = "replaced"
+	// EventTypeUpdated is recorded for a successful PATCH (partial update or
+	// any changed resource).
+	EventTypeUpdated = "updated"
+	// EventTypeDeleted is recorded for a successful DELETE.
+	EventTypeDeleted = "deleted"
+
+	// EventTypeJWKSRefreshed is recorded by the periodic JWKS refresher after
+	// it detects a change in a subordinate's Entity Configuration.
+	EventTypeJWKSRefreshed = "subordinate_jwks_refreshed"
+	// EventTypeJWKSUpdateTriggered is recorded when the
+	// federation_jwks_update_trigger_endpoint re-fetches a subordinate's JWKS.
+	EventTypeJWKSUpdateTriggered = "subordinate_jwks_update_triggered"
+	// EventTypeJWKSUpdated is recorded when the federation_jwks_update_endpoint
+	// accepts a signed JWK Set and updates the stored JWKS.
+	EventTypeJWKSUpdated = "subordinate_jwks_updated"
 
 	// OutcomeSuccess marks an entry whose request completed with an HTTP
 	// status < 400.

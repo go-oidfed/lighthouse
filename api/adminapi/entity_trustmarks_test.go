@@ -33,6 +33,9 @@ func (m *mockPublishedTrustMarksStore) Create(item smodel.AddTrustMark) (*smodel
 }
 
 func (m *mockPublishedTrustMarksStore) Get(ident string) (*smodel.PublishedTrustMark, error) {
+	if m.getFn == nil {
+		return nil, errors.New("getFn not configured")
+	}
 	return m.getFn(ident)
 }
 

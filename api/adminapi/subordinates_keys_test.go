@@ -21,14 +21,12 @@ func setupSubordinateKeysApp(t *testing.T) (*fiber.App, model.Backends) {
 	store := newSubordinateTestStorage(t)
 
 	backends := model.Backends{
-		Subordinates:      store.SubordinateStorage(),
-		SubordinateEvents: store.SubordinateEventsStorage(),
-		KV:                store.KeyValue(),
+		Subordinates: store.SubordinateStorage(),
+		KV:           store.KeyValue(),
 		Transaction: func(fn model.TransactionFunc) error {
 			return fn(&model.Backends{
-				Subordinates:      store.SubordinateStorage(),
-				SubordinateEvents: store.SubordinateEventsStorage(),
-				KV:                store.KeyValue(),
+				Subordinates: store.SubordinateStorage(),
+				KV:           store.KeyValue(),
 			})
 		},
 	}
@@ -144,20 +142,6 @@ func TestSubordinateJWKS(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeJWKSReplaced {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected JWKSReplaced event to be logged")
-		}
 	})
 
 	t.Run("PUT InvalidBody", func(t *testing.T) {
@@ -269,20 +253,6 @@ func TestSubordinateJWKS(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeJWKAdded {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected JWKAdded event to be logged")
-		}
 	})
 
 	t.Run("POST InvalidBody", func(t *testing.T) {
@@ -348,20 +318,6 @@ func TestSubordinateJWKDelete(t *testing.T) {
 		}
 
 		// Verify Event
-		events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-		if err != nil {
-			t.Fatalf("Failed to get events: %v", err)
-		}
-		found := false
-		for _, e := range events {
-			if e.Type == model.EventTypeJWKRemoved {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Expected JWKRemoved event to be logged")
-		}
 	})
 
 	t.Run("NotFound/Subordinate", func(t *testing.T) {

@@ -77,6 +77,8 @@ func (h *trustAnchorsHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, item)
 	h.syncRepo(item.EntityID)
 	h.syncRefresher(item.EntityID)
 	return c.Status(fiber.StatusCreated).JSON(item)
@@ -90,6 +92,7 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
+	before, _ := h.store.Get(c.Params("id"))
 	item, err := h.store.Update(c.Params("id"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -100,6 +103,8 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	h.syncRepo(item.EntityID)
 	h.syncRefresher(item.EntityID)
 	return c.JSON(item)
@@ -123,6 +128,7 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
 	}
 	req.JWKS = jwks
+	before, _ := h.store.Get(c.Params("id"))
 	item, err := h.store.Patch(c.Params("id"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -130,6 +136,8 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	h.syncRepo(item.EntityID)
 	h.syncRefresher(item.EntityID)
 	return c.JSON(item)
@@ -137,6 +145,7 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 
 func (h *trustAnchorsHandlers) delete(c fiber.Ctx) error {
 	id := c.Params("id")
+	before, _ := h.store.Get(id)
 	// Stop refresher polling for this TA before deleting.
 	if r := h.controller.TAJWKSRefresher(); r != nil {
 		r.Remove(id)
@@ -147,6 +156,8 @@ func (h *trustAnchorsHandlers) delete(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	h.controller.RemoveTrustAnchor(id)
 	return c.SendStatus(fiber.StatusNoContent)
 }

@@ -61,6 +61,8 @@ func handlePutSubordinateAdditionalClaims(storages model.Backends) fiber.Handler
 		}
 
 		var result []model.SubordinateAdditionalClaim
+		var before *model.ExtendedSubordinateInfo
+		var after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				// Verify subordinate exists and get info for event
@@ -71,18 +73,26 @@ func handlePutSubordinateAdditionalClaims(storages model.Backends) fiber.Handler
 				if info == nil {
 					return model.NotFoundError("subordinate not found")
 				}
+				before = info
 
 				claims, err := tx.Subordinates.SetAdditionalClaims(id, req)
 				if err != nil {
 					return err
 				}
 				result = claims
+
+				after, err = tx.Subordinates.GetByDBID(id)
+				if err != nil {
+					return err
+				}
 				return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithActor(GetActor(c)))
 			},
 		)
 		if err != nil {
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -96,6 +106,8 @@ func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler
 		}
 
 		var result *model.SubordinateAdditionalClaim
+		var before *model.ExtendedSubordinateInfo
+		var after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				// Verify subordinate exists and get info for event
@@ -106,12 +118,18 @@ func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler
 				if info == nil {
 					return model.NotFoundError("subordinate not found")
 				}
+				before = info
 
 				claim, err := tx.Subordinates.CreateAdditionalClaim(id, req)
 				if err != nil {
 					return err
 				}
 				result = claim
+
+				after, err = tx.Subordinates.GetByDBID(id)
+				if err != nil {
+					return err
+				}
 				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithMessage("claim: "+req.Claim),
 					WithActor(GetActor(c)),
@@ -124,6 +142,8 @@ func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler
 			}
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.Status(fiber.StatusCreated).JSON(result)
 	}
 }
@@ -156,6 +176,8 @@ func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 		}
 
 		var result *model.SubordinateAdditionalClaim
+		var before *model.ExtendedSubordinateInfo
+		var after *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				// Verify subordinate exists and get info for event
@@ -166,12 +188,18 @@ func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 				if info == nil {
 					return model.NotFoundError("subordinate not found")
 				}
+				before = info
 
 				claim, err := tx.Subordinates.UpdateAdditionalClaim(subID, claimID, req)
 				if err != nil {
 					return err
 				}
 				result = claim
+
+				after, err = tx.Subordinates.GetByDBID(subID)
+				if err != nil {
+					return err
+				}
 				return RecordEventWithAudit(c,
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimsUpdated, WithMessage("claim: "+req.Claim),
 					WithActor(GetActor(c)),
@@ -184,6 +212,8 @@ func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 			}
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
+		SetAuditDataAfter(c, after)
 		return c.JSON(result)
 	}
 }
@@ -193,6 +223,7 @@ func handleDeleteSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 		subID := c.Params("subordinateID")
 		claimID := c.Params("additionalClaimsID")
 
+		var before *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
 				// Verify subordinate exists and get info for event
@@ -203,6 +234,7 @@ func handleDeleteSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 				if info == nil {
 					return model.NotFoundError("subordinate not found")
 				}
+				before = info
 
 				if err := tx.Subordinates.DeleteAdditionalClaim(subID, claimID); err != nil {
 					return err
@@ -211,11 +243,13 @@ func handleDeleteSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 					tx.SubordinateEvents, info.ID, model.EventTypeClaimDeleted, WithMessage("claim ID: "+claimID),
 					WithActor(GetActor(c)),
 				)
+
 			},
 		)
 		if err != nil {
 			return handleTxError(c, err)
 		}
+		SetAuditDataBefore(c, before)
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

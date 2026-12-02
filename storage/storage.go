@@ -121,6 +121,11 @@ func (s *Storage) SubordinateStorage() *SubordinateStorage {
 	return &SubordinateStorage{db: s.db}
 }
 
+// SubordinateEventsStorage returns a SubordinateEventsStorage
+func (s *Storage) SubordinateEventsStorage() *SubordinateEventsStorage {
+	return NewSubordinateEventsStorage(s.db)
+}
+
 // AuditLogStorage returns an AuditLogStorage backed by the connected DB.
 func (s *Storage) AuditLogStorage() *AuditLogStorage {
 	return NewAuditLogStorage(s.db)
@@ -149,11 +154,6 @@ func (s *Storage) TrustMarkOwnersStorage() *TrustMarkOwnersStorage {
 // TrustMarkIssuersStorage returns a TrustMarkIssuersStorage
 func (s *Storage) TrustMarkIssuersStorage() *TrustMarkIssuersStorage {
 	return &TrustMarkIssuersStorage{db: s.db}
-}
-
-// SubordinateEventsStorage returns a SubordinateEventsStorage
-func (s *Storage) SubordinateEventsStorage() *SubordinateEventsStorage {
-	return NewSubordinateEventsStorage(s.db)
 }
 
 // DBPublicKeyStorage returns a DBPublicKeyStorage

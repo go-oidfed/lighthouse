@@ -331,22 +331,29 @@ func (h *subordinatePolicyHandlers) putAll(c fiber.Ctx) error {
 		return writeBadBody(c)
 	}
 
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			info.MetadataPolicy = &body
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithActor(GetActor(c)))
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(body)
 }
 
@@ -360,12 +367,15 @@ func (h *subordinatePolicyHandlers) patchAll(c fiber.Ctx) error {
 		return writeBadBody(c)
 	}
 	var result *oidfed.MetadataPolicies
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			merged, err := mergePatchObject(info.MetadataPolicy, patch)
 			if err != nil {
 				return err
@@ -375,14 +385,18 @@ func (h *subordinatePolicyHandlers) patchAll(c fiber.Ctx) error {
 				return err
 			}
 			result = merged
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(result)
 }
 
@@ -391,12 +405,15 @@ func (h *subordinatePolicyHandlers) postAll(c fiber.Ctx) error {
 	var result *oidfed.MetadataPolicies
 	store := &generalMetadataPolicyStore{kv: h.storages.KV}
 
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			general, found, err := store.load()
 			if err != nil {
 				return err
@@ -410,21 +427,26 @@ func (h *subordinatePolicyHandlers) postAll(c fiber.Ctx) error {
 				return err
 			}
 			result = info.MetadataPolicy
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage("copied from general"),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
 func (h *subordinatePolicyHandlers) deleteAll(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 
+	var before json.RawMessage
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -434,16 +456,19 @@ func (h *subordinatePolicyHandlers) deleteAll(c fiber.Ctx) error {
 			if info.MetadataPolicy == nil {
 				return model.NotFoundError("metadata policy not found")
 			}
+			before, _ = json.Marshal(info)
 			info.MetadataPolicy = nil
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
 			return RecordEventWithAudit(c, tx.SubordinateEvents, info.ID, model.EventTypePolicyDeleted, WithActor(GetActor(c)))
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -471,12 +496,15 @@ func (h *subordinatePolicyHandlers) putEntityType(c fiber.Ctx) error {
 		return writeBadBody(c)
 	}
 
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			if info.MetadataPolicy == nil {
 				info.MetadataPolicy = &oidfed.MetadataPolicies{}
 			}
@@ -484,15 +512,19 @@ func (h *subordinatePolicyHandlers) putEntityType(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage("entity type: "+et),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(body)
 }
 
@@ -505,12 +537,15 @@ func (h *subordinatePolicyHandlers) postEntityType(c fiber.Ctx) error {
 	}
 
 	var result oidfed.MetadataPolicy
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			if info.MetadataPolicy == nil {
 				info.MetadataPolicy = &oidfed.MetadataPolicies{}
 			}
@@ -524,15 +559,19 @@ func (h *subordinatePolicyHandlers) postEntityType(c fiber.Ctx) error {
 				return err
 			}
 			result = existing
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage("entity type: "+et),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(result)
 }
 
@@ -540,6 +579,7 @@ func (h *subordinatePolicyHandlers) deleteEntityType(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
 	et := c.Params("entityType")
 
+	var before json.RawMessage
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -549,6 +589,7 @@ func (h *subordinatePolicyHandlers) deleteEntityType(c fiber.Ctx) error {
 			if info.MetadataPolicy == nil {
 				return model.NotFoundError("metadata policy not found")
 			}
+			before, _ = json.Marshal(info)
 			deleteMetadataPolicy(info.MetadataPolicy, et)
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
@@ -557,11 +598,13 @@ func (h *subordinatePolicyHandlers) deleteEntityType(c fiber.Ctx) error {
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyDeleted, WithMessage("entity type: "+et),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -595,12 +638,15 @@ func (h *subordinatePolicyHandlers) putClaim(c fiber.Ctx) error {
 		return writeBadBody(c)
 	}
 
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			if info.MetadataPolicy == nil {
 				info.MetadataPolicy = &oidfed.MetadataPolicies{}
 			}
@@ -608,15 +654,19 @@ func (h *subordinatePolicyHandlers) putClaim(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage(et+"."+claim),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(body)
 }
 
@@ -630,12 +680,15 @@ func (h *subordinatePolicyHandlers) postClaim(c fiber.Ctx) error {
 	}
 
 	var result oidfed.MetadataPolicyEntry
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			if info.MetadataPolicy == nil {
 				info.MetadataPolicy = &oidfed.MetadataPolicies{}
 			}
@@ -654,15 +707,19 @@ func (h *subordinatePolicyHandlers) postClaim(c fiber.Ctx) error {
 				return err
 			}
 			result = existing
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage(et+"."+claim),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(result)
 }
 
@@ -671,6 +728,7 @@ func (h *subordinatePolicyHandlers) deleteClaim(c fiber.Ctx) error {
 	et := c.Params("entityType")
 	claim := c.Params("claim")
 
+	var before json.RawMessage
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -687,6 +745,7 @@ func (h *subordinatePolicyHandlers) deleteClaim(c fiber.Ctx) error {
 			if _, ok := policy[claim]; !ok {
 				return model.NotFoundError("metadata policy not found")
 			}
+			before, _ = json.Marshal(info)
 			delete(policy, claim)
 			setMetadataPolicy(info.MetadataPolicy, et, policy)
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
@@ -696,11 +755,13 @@ func (h *subordinatePolicyHandlers) deleteClaim(c fiber.Ctx) error {
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyDeleted, WithMessage(et+"."+claim),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -741,12 +802,15 @@ func (h *subordinatePolicyHandlers) putOperator(c fiber.Ctx) error {
 	}
 
 	var created bool
+	var before json.RawMessage
+	var after *model.ExtendedSubordinateInfo
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
 			if err != nil {
 				return err
 			}
+			before, _ = json.Marshal(info)
 			created = false
 			if info.MetadataPolicy == nil {
 				info.MetadataPolicy = &oidfed.MetadataPolicies{}
@@ -770,15 +834,19 @@ func (h *subordinatePolicyHandlers) putOperator(c fiber.Ctx) error {
 			if err := tx.Subordinates.Update(info.EntityID, *info); err != nil {
 				return err
 			}
+			after = info
 			return RecordEventWithAudit(c,
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyUpdated, WithMessage(et+"."+claim+"."+string(op)),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	if created {
 		return c.Status(fiber.StatusCreated).JSON(body)
 	}
@@ -791,6 +859,7 @@ func (h *subordinatePolicyHandlers) deleteOperator(c fiber.Ctx) error {
 	claim := c.Params("claim")
 	op := oidfed.PolicyOperatorName(c.Params("operator"))
 
+	var before json.RawMessage
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			info, err := getSubordinateByDBIDForUpdate(tx.Subordinates, id)
@@ -811,6 +880,7 @@ func (h *subordinatePolicyHandlers) deleteOperator(c fiber.Ctx) error {
 			if _, ok := entry[op]; !ok {
 				return model.NotFoundError("metadata policy not found")
 			}
+			before, _ = json.Marshal(info)
 			delete(entry, op)
 			policy[claim] = entry
 			if len(entry) == 0 {
@@ -824,11 +894,13 @@ func (h *subordinatePolicyHandlers) deleteOperator(c fiber.Ctx) error {
 				tx.SubordinateEvents, info.ID, model.EventTypePolicyDeleted, WithMessage(et+"."+claim+"."+string(op)),
 				WithActor(GetActor(c)),
 			)
+
 		},
 	)
 	if err != nil {
 		return handleTxError(c, err)
 	}
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

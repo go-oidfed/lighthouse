@@ -71,7 +71,7 @@ func jwksWithKid(t *testing.T, kid string) jwx.JWKS {
 func TestSubordinateJWKSRefreshStorage_Adapter(t *testing.T) {
 	store := newTestStorage(t)
 	subStore := store.SubordinateStorage()
-	eventStore := store.SubordinateEventsStorage()
+	auditStore := store.AuditLogStorage()
 
 	sk := rsaKey(t)
 	keys := pubJWKS(t, sk)
@@ -89,7 +89,7 @@ func TestSubordinateJWKSRefreshStorage_Adapter(t *testing.T) {
 		),
 	)
 
-	adapter := NewSubordinateJWKSRefreshStorage(subStore, eventStore)
+	adapter := NewSubordinateJWKSRefreshStorage(subStore, auditStore, store.SubordinateEventsStorage())
 
 	listed, err := adapter.ListEnabled()
 	require.NoError(t, err)
@@ -116,10 +116,16 @@ func TestSubordinateJWKSRefreshStorage_Adapter(t *testing.T) {
 	kid, _ := k.KeyID()
 	assert.Equal(t, "new-kid", kid)
 
-	events, _, err := eventStore.GetBySubordinateID(info.ID, model.EventQueryOpts{})
+	events, _, err := auditStore.List(
+		model.AuditLogQueryOpts{
+			ResourceType: strPtrOrNil("subordinate"),
+			ResourceID:   strPtrOrNil(fmt.Sprintf("%d", info.ID)),
+		},
+	)
 	require.NoError(t, err)
-	assert.NotEmpty(t, events)
+	require.NotEmpty(t, events)
 	assert.Equal(t, model.EventTypeJWKSRefreshed, events[0].Type)
+	assert.Equal(t, model.AuthMethodSystem, events[0].AuthMethod)
 }
 
 // TestJwksUpdate_SignedJWKSetVerification tests approach C's core security
@@ -256,7 +262,7 @@ func TestSubordinateJWKSRefreshStorage_UpdateJWKS_InvalidatesCache(t *testing.T)
 
 	store := newTestStorage(t)
 	subStore := store.SubordinateStorage()
-	eventStore := store.SubordinateEventsStorage()
+	auditStore := store.AuditLogStorage()
 
 	require.NoError(
 		t, subStore.Add(
@@ -282,7 +288,7 @@ func TestSubordinateJWKSRefreshStorage_UpdateJWKS_InvalidatesCache(t *testing.T)
 	require.True(t, set)
 
 	// Update JWKS via the adapter — should invalidate the cache entry.
-	adapter := NewSubordinateJWKSRefreshStorage(subStore, eventStore)
+	adapter := NewSubordinateJWKSRefreshStorage(subStore, auditStore, store.SubordinateEventsStorage())
 	newKeys := jwksWithKid(t, "new-kid")
 	require.NoError(t, adapter.UpdateJWKS(entityID, newKeys))
 

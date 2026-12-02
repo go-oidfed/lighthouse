@@ -44,6 +44,8 @@ func (h *trustMarkOwnersHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, item)
 	return c.Status(fiber.StatusCreated).JSON(item)
 }
 
@@ -60,6 +62,7 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil || req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
+	before, _ := h.owners.Get(c.Params("ownerID"))
 	item, err := h.owners.Update(c.Params("ownerID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -70,6 +73,8 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	return c.JSON(item)
 }
 
@@ -91,6 +96,7 @@ func (h *trustMarkOwnersHandlers) patch(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
 	}
+	before, _ := h.owners.Get(ownerID)
 	var item *model.TrustMarkOwner
 	item, err = h.owners.Patch(
 		ownerID, model.PatchTrustMarkOwner{Description: desc, JWKS: jwks},
@@ -106,13 +112,20 @@ func (h *trustMarkOwnersHandlers) patch(c fiber.Ctx) error {
 			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 		}
 	}
+	SetAuditDataBefore(c, before)
+	after, _ := h.owners.Get(ownerID)
+	SetAuditDataAfter(c, after)
 	return c.JSON(item)
 }
 
 func (h *trustMarkOwnersHandlers) delete(c fiber.Ctx) error {
-	if err := h.owners.Delete(c.Params("ownerID")); err != nil {
+	ownerID := c.Params("ownerID")
+	before, _ := h.owners.Get(ownerID)
+	if err := h.owners.Delete(ownerID); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -133,7 +146,9 @@ func (h *trustMarkOwnersHandlers) setTypes(c fiber.Ctx) error {
 	if err := c.Bind().Body(&typeIdents); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	ids, err := h.owners.SetTypes(c.Params("ownerID"), typeIdents)
+	ownerID := c.Params("ownerID")
+	before, _ := h.owners.Get(ownerID)
+	ids, err := h.owners.SetTypes(ownerID, typeIdents)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -141,6 +156,9 @@ func (h *trustMarkOwnersHandlers) setTypes(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.owners.Get(ownerID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(typesOut)
 }
 
@@ -149,7 +167,9 @@ func (h *trustMarkOwnersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected integer"))
 	}
-	ids, err := h.owners.AddType(c.Params("ownerID"), uint(identInt))
+	ownerID := c.Params("ownerID")
+	before, _ := h.owners.Get(ownerID)
+	ids, err := h.owners.AddType(ownerID, uint(identInt))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -157,6 +177,9 @@ func (h *trustMarkOwnersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.owners.Get(ownerID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.Status(fiber.StatusCreated).JSON(typesOut)
 }
 
@@ -165,10 +188,14 @@ func (h *trustMarkOwnersHandlers) deleteType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 	}
-	ids, err := h.owners.DeleteType(c.Params("ownerID"), t.ID)
+	ownerID := c.Params("ownerID")
+	before, _ := h.owners.Get(ownerID)
+	ids, err := h.owners.DeleteType(ownerID, t.ID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A sub-resource deletion has no after parent state; the parent pre-change is the before state.
+	SetAuditDataBefore(c, before)
 	return c.JSON(ids)
 }
 
@@ -221,6 +248,8 @@ func (h *globalTrustMarkIssuersHandlers) create(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, item)
 	return c.Status(fiber.StatusCreated).JSON(item)
 }
 
@@ -240,6 +269,7 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 	if req.Issuer == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("issuer is required"))
 	}
+	before, _ := h.issuers.Get(c.Params("issuerID"))
 	item, err := h.issuers.Update(c.Params("issuerID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -250,6 +280,8 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, item)
 	return c.JSON(item)
 }
 
@@ -266,6 +298,7 @@ func (h *globalTrustMarkIssuersHandlers) patch(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
 	}
+	before, _ := h.issuers.Get(issuerID)
 	item, err := h.issuers.Patch(issuerID, model.PatchTrustMarkIssuer{Description: desc})
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -278,13 +311,20 @@ func (h *globalTrustMarkIssuersHandlers) patch(c fiber.Ctx) error {
 			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 		}
 	}
+	SetAuditDataBefore(c, before)
+	after, _ := h.issuers.Get(issuerID)
+	SetAuditDataAfter(c, after)
 	return c.JSON(item)
 }
 
 func (h *globalTrustMarkIssuersHandlers) delete(c fiber.Ctx) error {
-	if err := h.issuers.Delete(c.Params("issuerID")); err != nil {
+	issuerID := c.Params("issuerID")
+	before, _ := h.issuers.Get(issuerID)
+	if err := h.issuers.Delete(issuerID); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
 	}
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -305,7 +345,9 @@ func (h *globalTrustMarkIssuersHandlers) setTypes(c fiber.Ctx) error {
 	if err := c.Bind().Body(&typeIdents); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	ids, err := h.issuers.SetTypes(c.Params("issuerID"), typeIdents)
+	issuerID := c.Params("issuerID")
+	before, _ := h.issuers.Get(issuerID)
+	ids, err := h.issuers.SetTypes(issuerID, typeIdents)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -313,6 +355,9 @@ func (h *globalTrustMarkIssuersHandlers) setTypes(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.issuers.Get(issuerID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.JSON(typesOut)
 }
 
@@ -321,7 +366,9 @@ func (h *globalTrustMarkIssuersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected integer"))
 	}
-	ids, err := h.issuers.AddType(c.Params("issuerID"), uint(identInt))
+	issuerID := c.Params("issuerID")
+	before, _ := h.issuers.Get(issuerID)
+	ids, err := h.issuers.AddType(issuerID, uint(identInt))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -329,6 +376,9 @@ func (h *globalTrustMarkIssuersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	after, _ := h.issuers.Get(issuerID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, after)
 	return c.Status(fiber.StatusCreated).JSON(typesOut)
 }
 
@@ -337,10 +387,14 @@ func (h *globalTrustMarkIssuersHandlers) deleteType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 	}
-	ids, err := h.issuers.DeleteType(c.Params("issuerID"), t.ID)
+	issuerID := c.Params("issuerID")
+	before, _ := h.issuers.Get(issuerID)
+	ids, err := h.issuers.DeleteType(issuerID, t.ID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	// A sub-resource deletion has no after parent state; the parent pre-change is the before state.
+	SetAuditDataBefore(c, before)
 	return c.JSON(ids)
 }
 
