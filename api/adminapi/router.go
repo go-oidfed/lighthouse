@@ -3,6 +3,7 @@ package adminapi
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"net"
 	neturl "net/url"
 	"strconv"
@@ -53,8 +54,24 @@ func v2Paths() routePaths {
 	}
 }
 
+// VersionMode names an admin API version that Register can mount.
+type VersionMode string
+
+const (
+	// VersionV1 is the legacy v1 admin API (/api/v1/admin), which keeps the
+	// subordinate event history.
+	VersionV1 VersionMode = "v1"
+	// VersionV2 is the v2 admin API (/api/admin/v2), which uses the admin
+	// audit log (GET /auditlog) and GET /info.
+	VersionV2 VersionMode = "v2"
+)
+
 // Options controls optional features of the admin API registration.
 type Options struct {
+	// Versions lists which admin API versions Register mounts, each a member
+	// of {"v1", "v2"}. An empty list selects both v1 and v2 (backward
+	// compatible). Duplicates are rejected.
+	Versions []VersionMode
 	// UsersEnabled controls whether the user management API is mounted.
 	// Default behavior: enabled when left at zero value via a nil *Options in Register.
 	UsersEnabled bool
@@ -93,17 +110,40 @@ func (o *Options) jwksUpdateHookApplier() func() error {
 	return o.JWKSUpdateHookApplier
 }
 
-// Register mounts all admin API routes under the provided admin router.
+// Register mounts the admin API routes under the provided admin router for the
+// versions in opts.Versions ("v1", "v2"). An empty or nil opts selects both
+// versions for backward compatibility. A duplicate or unknown version fails
+// registration.
 func Register(
 	r fiber.Router, serverURL string, storages model.Backends, fedEntity oidfed.FederationEntity,
 	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
 ) error {
-	v1 := r.Group("/api/v1/admin")
-	v2 := r.Group("/api/admin/v2")
-	if err := RegisterV1(v1, serverURL, storages, fedEntity, keyManagement, ctrl, opts); err != nil {
-		return err
+	modes := []VersionMode{VersionV1, VersionV2}
+	if opts != nil && len(opts.Versions) > 0 {
+		modes = opts.Versions
 	}
-	return RegisterV2(v2, serverURL, storages, fedEntity, keyManagement, ctrl, opts)
+	seen := make(map[VersionMode]bool, len(modes))
+	for _, mode := range modes {
+		if seen[mode] {
+			return fmt.Errorf("adminapi: duplicate api version %q in options.Versions", mode)
+		}
+		seen[mode] = true
+		switch mode {
+		case VersionV1:
+			if err := RegisterV1(r.Group("/api/v1/admin"), serverURL, storages, fedEntity, keyManagement, ctrl, opts); err != nil {
+				return err
+			}
+		case VersionV2:
+			if err := RegisterV2(r.Group("/api/admin/v2"), serverURL, storages, fedEntity, keyManagement, ctrl, opts); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf(
+				"adminapi: invalid api version %q (want %q or %q)", mode, VersionV1, VersionV2,
+			)
+		}
+	}
+	return nil
 }
 
 // RegisterV1 mounts the v1 admin API routes under the provided group.

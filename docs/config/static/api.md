@@ -41,6 +41,38 @@ Enables or disables the Admin API. When disabled, no admin endpoints are availab
             enabled: true
     ```
 
+### `versions`
+<span class="badge badge-purple" title="Value Type">array of string</span>
+<span class="badge badge-blue" title="Default Value">`["v1", "v2"]`</span>
+<span class="badge badge-green" title="If this option is required or optional">optional</span>
+<span class="badge badge-cyan" title="Environment Variable">`LH_API_ADMIN_VERSIONS`</span>
+
+Lists which admin API versions are mounted. Each entry is a member of
+`["v1", "v2"]`; an empty list (the default) mounts both.
+
+!!! warning "The v1 admin API is deprecated"
+
+    The v1 Admin API is considered **deprecated** and will be **removed in a
+    future version**. Use the **v2** Admin API (`v2`), which provides the same
+    functionality plus `GET /info` and the admin audit log
+    (`GET /auditlog`). While v1 remains available for transition, new
+    deployments should configure `versions: ["v2"]`.
+
+    Before dropping v1, migrate the legacy subordinate event history into the
+    audit log with `lhmigrate subordinate-events` — see
+    [Migration to LightHouse 0.30.0](../migration/0.30.md).
+
+??? file "config.yaml"
+
+    ```yaml
+    api:
+        admin:
+            enabled: true
+            # Only the v2 Admin API
+            versions:
+                - "v2"
+    ```
+
 ### `users_enabled`
 <span class="badge badge-purple" title="Value Type">boolean</span>
 <span class="badge badge-blue" title="Default Value">`true`</span>

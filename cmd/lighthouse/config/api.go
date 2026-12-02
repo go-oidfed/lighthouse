@@ -26,6 +26,7 @@ type apiConf struct {
 //
 // Environment variables (with prefix LH_API_ADMIN_):
 //   - LH_API_ADMIN_ENABLED: Enable admin API
+//   - LH_API_ADMIN_VERSIONS: Admin API versions to mount (comma-separated: v1,v2)
 //   - LH_API_ADMIN_USERS_ENABLED: Enable user management
 //   - LH_API_ADMIN_PORT: Admin API port (0 = use main server)
 //   - LH_API_ADMIN_PASSWORD_HASHING_*: Password hashing parameters
@@ -39,6 +40,11 @@ type adminAPIConf struct {
 	// Enabled enables the admin API.
 	// Env: LH_API_ADMIN_ENABLED
 	Enabled bool `yaml:"enabled" envconfig:"ENABLED"`
+	// Versions lists which admin API versions are mounted: any subset of "v1"
+	// and "v2"; empty (default) mounts both. v1 keeps the legacy subordinate
+	// event history; v2 uses the admin audit log and GET /info.
+	// Env: LH_API_ADMIN_VERSIONS (comma-separated)
+	Versions []string `yaml:"versions" envconfig:"ADMIN_VERSIONS"`
 	// UsersEnabled enables user management.
 	// Env: LH_API_ADMIN_USERS_ENABLED
 	UsersEnabled bool `yaml:"users_enabled" envconfig:"USERS_ENABLED"`
@@ -69,6 +75,7 @@ var defaultAPIConf = apiConf{
 	Admin: adminAPIConf{
 		Enabled:      true,
 		UsersEnabled: true,
+		Versions:     []string{"v1", "v2"},
 		Port:         0, // 0 means use main server
 		Argon2idParams: storage.Argon2idParams{
 			Time:        1,

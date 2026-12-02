@@ -133,6 +133,7 @@ func initLighthouse(c *config.Config, backs model.Backends, statsConfig stats.Co
 		lighthouse.AdminAPIOptions{
 			Enabled:      c.API.Admin.Enabled,
 			UsersEnabled: c.API.Admin.UsersEnabled,
+			Versions:     c.API.Admin.Versions,
 			Port:         c.API.Admin.Port,
 			ActorHeader:  c.API.Admin.ActorHeader,
 			ActorSource:  c.API.Admin.ActorSource,

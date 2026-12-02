@@ -123,6 +123,13 @@ api:
     # Enable the Admin API
     enabled: true
     
+    # Which admin API versions to mount. Any subset of "v1" and "v2";
+    # empty (default) mounts both. v1 keeps the legacy subordinate event
+    # history; v2 uses the admin audit log (GET /auditlog) and GET /info.
+    versions:
+      - "v1"
+      - "v2"
+    
     # Enable user management endpoints
     users_enabled: true
     

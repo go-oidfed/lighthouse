@@ -455,7 +455,6 @@ func initAdminAPI(
 	if !admin.Enabled {
 		return nil, nil
 	}
-
 	var adminAPIServer *fiber.App
 	if admin.Port > 0 && admin.Port != serverConf.Port {
 		adminAPIServer = fiber.New(FiberServerConfig)
@@ -486,6 +485,7 @@ func initAdminAPI(
 		keyManagement,
 		entity,
 		&adminapi.Options{
+			Versions:                   toVersionModes(admin.Versions),
 			UsersEnabled:               admin.UsersEnabled,
 			Port:                       admin.Port,
 			TrustMarkConfigInvalidator: trustMarkConfigProvider,
@@ -871,6 +871,10 @@ func filterUsedOperators(
 type AdminAPIOptions struct {
 	Enabled      bool
 	UsersEnabled bool
+	// Versions selects which admin API versions are mounted: any subset of
+	// "v1" and "v2"; empty (default) mounts both. v1 keeps the legacy
+	// subordinate event history; v2 uses the admin audit log and GET /info.
+	Versions []string
 	// Port: 0 mounts on main server under /api/v1/admin; >0 starts a separate server on this port
 	Port int
 	// ActorHeader is the HTTP header name to extract the actor from for event history.
@@ -887,6 +891,21 @@ type AdminAPIOptions struct {
 	// JWKS-sync hooks after authority-hint mutations so changes take effect at
 	// runtime without a restart.
 	JWKSUpdateHookApplier func() error
+}
+
+// toVersionModes converts a list of admin API version names (each "v1" or
+// "v2") into the adminapi.VersionMode values used for registration.
+func toVersionModes(vs []string) []adminapi.VersionMode {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make([]adminapi.VersionMode, 0, len(vs))
+	for _, v := range vs {
+		if v != "" {
+			out = append(out, adminapi.VersionMode(v))
+		}
+	}
+	return out
 }
 
 // corsConfigFromConf converts a CORSConf to a Fiber CORS middleware configuration.

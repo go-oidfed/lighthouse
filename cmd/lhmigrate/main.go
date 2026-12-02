@@ -28,6 +28,7 @@ func usage() {
 	_, _ = fmt.Fprintf(os.Stderr, "  pem-to-db Migrate filesystem KMS private keys to database\n")
 	_, _ = fmt.Fprintf(os.Stderr, "  config2db Migrate config file values to database\n")
 	_, _ = fmt.Fprintf(os.Stderr, "  db        Migrate legacy storage data (JSON/Badger) to GORM-based database\n")
+	_, _ = fmt.Fprintf(os.Stderr, "  subordinate-events Migrate subordinate event history into the admin audit log\n")
 	_, _ = fmt.Fprintf(os.Stderr, "  config    Migrate or update configuration to new format\n")
 	_, _ = fmt.Fprintf(os.Stderr, "\n")
 	_, _ = fmt.Fprintf(os.Stderr, "Use 'lhmigrate <subcommand> -h' for help on a subcommand.\n")
@@ -432,6 +433,8 @@ func main() {
 		code = config2dbCmd(os.Args[2:])
 	case "db":
 		code = dbCmd(os.Args[2:])
+	case "subordinate-events":
+		code = subordinateEventsCmd(os.Args[2:])
 	case "config":
 		code = configCmd(os.Args[2:])
 	case "-h", "--help", "help":

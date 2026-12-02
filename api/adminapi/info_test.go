@@ -38,6 +38,95 @@ func setupV1V2AppWithController(t *testing.T, ctrl LighthouseController) *fiber.
 	return app
 }
 
+// setupAppVersions mounts the admin API for the given version modes
+// (v1-only, v2-only, both, or an invalid list), mirroring
+// Register's options.Versions handling.
+func setupAppVersions(t *testing.T, versions ...VersionMode) *fiber.App {
+	t.Helper()
+	store := newSubordinateTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	km := KeyManagement{
+		APIManagedPKs: store.DBPublicKeyStorage("api-managed"),
+	}
+	if err := km.APIManagedPKs.Load(); err != nil {
+		t.Fatalf("Failed to create public key table: %v", err)
+	}
+	app := fiber.New()
+	if err := Register(app, "", backends, nil, km, mockLighthouseController{}, &Options{Versions: versions}); err != nil {
+		t.Fatalf("failed to register admin API: %v", err)
+	}
+	return app
+}
+
+// TestRegisterVersionModes verifies Options.Versions selects which admin API
+// versions are mounted: v1-only exposes v1 (with its subordinate history
+// routes) but not v2/audit; v2-only exposes v2 (audit log + /info) but not v1;
+// an empty list mounts both; a duplicate or invalid version fails registration.
+func TestRegisterVersionModes(t *testing.T) {
+	// v1-only: v1 routes present, v2 /info and audit log absent.
+	app := setupAppVersions(t, VersionV1)
+	if resp, _ := doRequest(
+		t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/authority-hints", nil),
+	); resp.StatusCode != http.StatusOK {
+		t.Errorf("v1-only: v1 list = %d, want 200", resp.StatusCode)
+	}
+	if resp, _ := doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/auditlog", nil)); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("v1-only: GET /api/v1/admin/auditlog = %d, want 404 (v2-only)", resp.StatusCode)
+	}
+	if resp, _ := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/info", nil)); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("v1-only: GET /api/admin/v2/info = %d, want 404", resp.StatusCode)
+	}
+
+	// v2-only: v2 /info present, v1 routes absent.
+	app = setupAppVersions(t, VersionV2)
+	if resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/info", nil)); resp.StatusCode != http.StatusOK {
+		t.Errorf("v2-only: /info = %d: %s", resp.StatusCode, body)
+	}
+	if resp, _ := doRequest(
+		t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/authority-hints", nil),
+	); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("v2-only: v1 route = %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/subordinates/1/history", nil)); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("v2-only: v1 history = %d, want 404", resp.StatusCode)
+	}
+
+	// both: both surfaces reachable (also the default empty list).
+	for _, versions := range [][]VersionMode{nil, {VersionV1, VersionV2}} {
+		app = setupAppVersions(t, versions...)
+		if resp, _ := doRequest(
+			t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/authority-hints", nil),
+		); resp.StatusCode != http.StatusOK {
+			t.Errorf("both: v1 list = %d, want 200", resp.StatusCode)
+		}
+		if resp, body := doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/info", nil)); resp.StatusCode != http.StatusOK {
+			t.Errorf("both: /info = %d: %s", resp.StatusCode, body)
+		}
+	}
+
+	// invalid mode fails registration with a clear error.
+	store := newSubordinateTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	km := KeyManagement{APIManagedPKs: store.DBPublicKeyStorage("api-managed")}
+	if err := km.APIManagedPKs.Load(); err != nil {
+		t.Fatalf("Failed to create public key table: %v", err)
+	}
+	err = Register(fiber.New(), "", backends, nil, km, mockLighthouseController{}, &Options{Versions: []VersionMode{"bogus"}})
+	if err == nil {
+		t.Fatal("registering with an invalid version must fail")
+	}
+	err = Register(fiber.New(), "", backends, nil, km, mockLighthouseController{}, &Options{Versions: []VersionMode{VersionV1, VersionV1}})
+	if err == nil {
+		t.Fatal("registering with a duplicate version must fail")
+	}
+}
+
 // canIssueCtrl is a LighthouseController that reports whether the trust mark
 // endpoint is enabled.
 type canIssueCtrl struct {
