@@ -61,7 +61,7 @@ func RegisterSubordinateHandlers(
 
 	// General subordinate config aggregate: /subordinates/config (v2 only).
 	if !withHistory {
-		registerSubordinateConfig(r, storages.KV)
+		registerSubordinateConfig(r, &storages)
 	}
 
 	// Base CRUD operations: /subordinates, /subordinates/:subordinateID, etc.

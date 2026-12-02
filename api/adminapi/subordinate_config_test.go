@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,8 +10,10 @@ import (
 
 	oidfed "github.com/go-oidfed/lib"
 	"github.com/gofiber/fiber/v3"
+	"gorm.io/datatypes"
 
 	"github.com/go-oidfed/lighthouse/storage"
+	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
 // TestSubordinateConfigAggregate exercises the v2 /subordinates/config
@@ -121,5 +124,107 @@ func TestSubordinateConfigAggregate(t *testing.T) {
 	}
 	if len(gotAfter.AdditionalClaims) != 0 || gotAfter.Constraints != nil || gotAfter.MetadataPolicy.OpenIDProvider != nil || len(gotAfter.MetadataPolicy.Extra) != 0 {
 		t.Errorf("post-delete config must be defaults: %+v", gotAfter)
+	}
+}
+
+// countingKV wraps a KV store, counting write attempts and optionally failing a
+// given write, so tests can prove that all writes happen inside a single
+// transaction invocation.
+type countingKV struct {
+	model.KeyValueStore
+	writes int
+	failAt int // 1-based write number to fail; 0 = never fail
+}
+
+func (c *countingKV) recordWrite(fn func() error) error {
+	c.writes++
+	if c.failAt > 0 && c.writes >= c.failAt {
+		return errors.New("kv: injected write failure")
+	}
+	return fn()
+}
+
+func (c *countingKV) Set(scope, key string, value datatypes.JSON) error {
+	return c.recordWrite(func() error { return c.KeyValueStore.Set(scope, key, value) })
+}
+
+func (c *countingKV) SetAny(scope, key string, v any) error {
+	return c.recordWrite(func() error { return c.KeyValueStore.SetAny(scope, key, v) })
+}
+
+func (c *countingKV) Delete(scope, key string) error {
+	return c.recordWrite(func() error { return c.KeyValueStore.Delete(scope, key) })
+}
+
+// setupSubordinateConfigTxApp mounts only the /subordinates/config aggregate on
+// a fresh app wired to the given KV store and Transaction function, following
+// the keys_test.go mock-Transaction pattern.
+func setupSubordinateConfigTxApp(t *testing.T, kv model.KeyValueStore, txFn func(fn model.TransactionFunc) error) *fiber.App {
+	t.Helper()
+	app := fiber.New()
+	registerSubordinateConfig(app, &model.Backends{KV: kv, Transaction: txFn})
+	return app
+}
+
+// TestSubordinateConfigWriteIsTransactional proves the aggregate write funnels
+// all four config pieces (lifetime, constraints, metadata policy, additional
+// claims) through exactly one InTransaction invocation, and that GET
+// round-trips the written values.
+func TestSubordinateConfigWriteIsTransactional(t *testing.T) {
+	store := newTestStorage(t)
+	kv := &countingKV{KeyValueStore: store.KeyValue()}
+	txCalls := 0
+	app := setupSubordinateConfigTxApp(t, kv, func(fn model.TransactionFunc) error {
+		txCalls++
+		return fn(&model.Backends{KV: kv})
+	})
+
+	body := `{"lifetime":1200,"additional_claims":{"org_name":"ACME"},"crit":["org_name"],"constraints":{"max_path_length":2},"metadata_policy":{"openid_provider":{"sub":{"value":"abc"}}}}`
+	req := httptest.NewRequest("PUT", "/subordinates/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+
+	if txCalls != 1 {
+		t.Errorf("transaction invocations = %d, want exactly 1", txCalls)
+	}
+	if kv.writes != 4 {
+		t.Errorf("kv writes = %d, want exactly 4 (lifetime, constraints, metadata policy, additional claims) inside the single transaction", kv.writes)
+	}
+
+	// Round-trip: GET reads back what PUT wrote.
+	resp, respBody = doRequest(t, app, httptest.NewRequest("GET", "/subordinates/config", nil))
+	requireStatus(t, resp, respBody, http.StatusOK)
+	var got subordinateConfig
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("parse GET: %v", err)
+	}
+	if got.Lifetime != 1200 || got.AdditionalClaims["org_name"] != "ACME" {
+		t.Errorf("GET did not round-trip the PUT: %+v", got)
+	}
+}
+
+// TestSubordinateConfigWriteFailsInsideSingleTransaction proves a failing KV
+// write surfaces as a server error from the one attempted transaction.
+func TestSubordinateConfigWriteFailsInsideSingleTransaction(t *testing.T) {
+	store := newTestStorage(t)
+	kv := &countingKV{KeyValueStore: store.KeyValue(), failAt: 3}
+	txCalls := 0
+	app := setupSubordinateConfigTxApp(t, kv, func(fn model.TransactionFunc) error {
+		txCalls++
+		return fn(&model.Backends{KV: kv})
+	})
+
+	body := `{"lifetime":1200,"additional_claims":{"org_name":"ACME"},"crit":["org_name"],"constraints":{"max_path_length":2},"metadata_policy":{"openid_provider":{"sub":{"value":"abc"}}}}`
+	req := httptest.NewRequest("PUT", "/subordinates/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusInternalServerError)
+
+	if txCalls != 1 {
+		t.Errorf("transaction invocations = %d, want exactly 1 (single attempted transaction)", txCalls)
+	}
+	if kv.writes != 3 {
+		t.Errorf("kv writes = %d, want 3 before the injected 3rd-write failure", kv.writes)
 	}
 }

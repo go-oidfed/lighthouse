@@ -30,8 +30,10 @@ type subordinateConfig struct {
 }
 
 // subordinateConfigHandlers serves the /subordinates/config aggregate over KV.
+// Writes go through storages.InTransaction so the four config pieces land
+// atomically.
 type subordinateConfigHandlers struct {
-	kv smodel.KeyValueStore
+	storages *smodel.Backends
 }
 
 const subCfgScope = smodel.KeyValueScopeSubordinateStatement
@@ -44,27 +46,27 @@ func (h *subordinateConfigHandlers) assemble() (*subordinateConfig, error) {
 	}
 
 	var seconds int
-	if found, err := h.kv.GetAs(subCfgScope, smodel.KeyValueKeyLifetime, &seconds); err == nil && found && seconds > 0 {
+	if found, err := h.storages.KV.GetAs(subCfgScope, smodel.KeyValueKeyLifetime, &seconds); err == nil && found && seconds > 0 {
 		cfg.Lifetime = int64(seconds)
 	} else {
 		cfg.Lifetime = int64(storage.DefaultSubordinateStatementLifetime.Seconds())
 	}
 
-	csStore := &generalConstraintsStore{kv: h.kv}
+	csStore := &generalConstraintsStore{kv: h.storages.KV}
 	if cs, found, err := csStore.load(); err != nil {
 		return nil, err
 	} else if found {
 		cfg.Constraints = cs
 	}
 
-	mpStore := &generalMetadataPolicyStore{kv: h.kv}
+	mpStore := &generalMetadataPolicyStore{kv: h.storages.KV}
 	if mp, found, err := mpStore.load(); err != nil {
 		return nil, err
 	} else if found {
 		cfg.MetadataPolicy = *mp
 	}
 
-	claims, err := loadGeneralAdditionalClaims(h.kv)
+	claims, err := loadGeneralAdditionalClaims(h.storages.KV)
 	if err != nil {
 		return nil, err
 	}
@@ -77,24 +79,13 @@ func (h *subordinateConfigHandlers) assemble() (*subordinateConfig, error) {
 	return cfg, nil
 }
 
-// write persists the config pieces to their canonical KV storage.
+// write persists the config pieces to their canonical KV storage. All four
+// writes run inside one transaction so a partial failure cannot leave a mixed
+// configuration.
 func (h *subordinateConfigHandlers) write(cfg *subordinateConfig) error {
 	seconds := cfg.Lifetime
 	if seconds <= 0 {
 		seconds = int64(storage.DefaultSubordinateStatementLifetime.Seconds())
-	}
-	if err := h.kv.SetAny(subCfgScope, smodel.KeyValueKeyLifetime, int(seconds)); err != nil {
-		return err
-	}
-
-	csStore := &generalConstraintsStore{kv: h.kv}
-	if err := csStore.save(cfg.Constraints); err != nil {
-		return err
-	}
-
-	mpStore := &generalMetadataPolicyStore{kv: h.kv}
-	if err := mpStore.save(&cfg.MetadataPolicy); err != nil {
-		return err
 	}
 
 	claims := ecClaimsFromConfig(cfg.AdditionalClaims, cfg.Crit)
@@ -102,7 +93,26 @@ func (h *subordinateConfigHandlers) write(cfg *subordinateConfig) error {
 	for i, c := range claims {
 		rows[i] = generalAdditionalClaim{ID: i + 1, Claim: c.Claim, Value: c.Value, Crit: c.Crit}
 	}
-	return saveGeneralAdditionalClaims(h.kv, rows)
+
+	return h.storages.InTransaction(
+		func(tx *smodel.Backends) error {
+			if err := tx.KV.SetAny(subCfgScope, smodel.KeyValueKeyLifetime, int(seconds)); err != nil {
+				return err
+			}
+
+			csStore := &generalConstraintsStore{kv: tx.KV}
+			if err := csStore.save(cfg.Constraints); err != nil {
+				return err
+			}
+
+			mpStore := &generalMetadataPolicyStore{kv: tx.KV}
+			if err := mpStore.save(&cfg.MetadataPolicy); err != nil {
+				return err
+			}
+
+			return saveGeneralAdditionalClaims(tx.KV, rows)
+		},
+	)
 }
 
 func (h *subordinateConfigHandlers) get(c fiber.Ctx) error {
@@ -219,27 +229,33 @@ func (h *subordinateConfigHandlers) reset(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-// resetStorage removes every config piece, restoring defaults.
+// resetStorage removes every config piece, restoring defaults. All four
+// deletes run inside one transaction so a partial failure cannot leave a mixed
+// configuration.
 func (h *subordinateConfigHandlers) resetStorage() error {
-	for _, key := range []string{
-		smodel.KeyValueKeyLifetime,
-		smodel.KeyValueKeyConstraints,
-		smodel.KeyValueKeyMetadataPolicy,
-		smodel.KeyValueKeyAdditionalClaims,
-	} {
-		if err := h.kv.Delete(subCfgScope, key); err != nil {
-			return err
-		}
-	}
-	return nil
+	return h.storages.InTransaction(
+		func(tx *smodel.Backends) error {
+			for _, key := range []string{
+				smodel.KeyValueKeyLifetime,
+				smodel.KeyValueKeyConstraints,
+				smodel.KeyValueKeyMetadataPolicy,
+				smodel.KeyValueKeyAdditionalClaims,
+			} {
+				if err := tx.KV.Delete(subCfgScope, key); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	)
 }
 
 // registerSubordinateConfig mounts the /subordinates/config aggregate on g.
-func registerSubordinateConfig(r fiber.Router, kv smodel.KeyValueStore) {
+func registerSubordinateConfig(r fiber.Router, storages *smodel.Backends) {
 	g := r.Group("/subordinates/config")
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(nil))
 
-	h := &subordinateConfigHandlers{kv: kv}
+	h := &subordinateConfigHandlers{storages: storages}
 	withCacheWipe.Get("/", h.get)
 	withCacheWipe.Put("/", h.put)
 	withCacheWipe.Patch("/", h.patch)

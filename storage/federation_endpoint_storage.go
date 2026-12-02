@@ -68,7 +68,7 @@ func (s *FederationEndpointStorage) Create(req model.AddFederationEndpoint) (*mo
 		return nil, model.ValidationErrorFmt("invalid endpoint type: %s", req.Type)
 	}
 	// Resolve auth trust anchor rows.
-	authTAs, err := s.resolveAuthTrustAnchors(req.AuthTrustAnchors)
+	authTAs, err := s.resolveAuthTrustAnchors(s.db, req.AuthTrustAnchors)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *FederationEndpointStorage) Update(t model.FederationEndpointType, req m
 		}
 		return nil, errors.Wrap(err, "federation_endpoints: update failed")
 	}
-	authTAs, err := s.resolveAuthTrustAnchors(req.AuthTrustAnchors)
+	authTAs, err := s.resolveAuthTrustAnchors(s.db, req.AuthTrustAnchors)
 	if err != nil {
 		return nil, err
 	}
@@ -156,28 +156,39 @@ func (s *FederationEndpointStorage) Delete(t model.FederationEndpointType) error
 }
 
 // SetAuthTrustAnchors replaces the auth trust anchors for an endpoint.
+// The resolution and the join-table replace run in a single DB transaction so
+// the replace's delete + insert are atomic.
 func (s *FederationEndpointStorage) SetAuthTrustAnchors(t model.FederationEndpointType, trustAnchorEntityIDs []string) ([]model.TrustAnchor, error) {
-	item, err := s.findByType(t)
+	var authTAs []model.TrustAnchor
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByType(t)
+			if err != nil {
+				return err
+			}
+			authTAs, err = s.resolveAuthTrustAnchors(tx, trustAnchorEntityIDs)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(item).Association("AuthTrustAnchors").Replace(authTAs); err != nil {
+				return errors.Wrap(err, "federation_endpoints: set auth trust anchors failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	authTAs, err := s.resolveAuthTrustAnchors(trustAnchorEntityIDs)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.db.Model(item).Association("AuthTrustAnchors").Replace(authTAs); err != nil {
-		return nil, errors.Wrap(err, "federation_endpoints: set auth trust anchors failed")
 	}
 	return authTAs, nil
 }
 
 // resolveAuthTrustAnchors loads trust anchor rows by entity ID, skipping unknowns.
-func (s *FederationEndpointStorage) resolveAuthTrustAnchors(entityIDs []string) ([]model.TrustAnchor, error) {
+func (s *FederationEndpointStorage) resolveAuthTrustAnchors(db *gorm.DB, entityIDs []string) ([]model.TrustAnchor, error) {
 	if len(entityIDs) == 0 {
 		return nil, nil
 	}
 	var tas []model.TrustAnchor
-	if err := s.db.Where("entity_id IN ?", entityIDs).Find(&tas).Error; err != nil {
+	if err := db.Where("entity_id IN ?", entityIDs).Find(&tas).Error; err != nil {
 		return nil, errors.Wrap(err, "federation_endpoints: resolve auth trust anchors failed")
 	}
 	if len(tas) != len(entityIDs) {

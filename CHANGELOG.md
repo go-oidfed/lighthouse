@@ -40,6 +40,12 @@
 
 ### Internal
 
+- **Admin API writes are transactional across stores.** Every multi-store
+  write path now runs in a single DB transaction: trust mark subject delete /
+  status change (revoke + delete/save), trust mark type/owner/issuer relation
+  replacements, federation endpoint auth trust anchor replaces, and the
+  `/subordinates/config` aggregate (all four KV pieces in one transaction, so
+  a partial failure can no longer leave a mixed configuration).
 - **Storage fixes.** Full-replacement `Set` on the entity configuration and
   per-subordinate additional claims now purges tombstones with a hard delete,
   so re-setting the same claim names no longer collides with the unique
