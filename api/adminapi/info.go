@@ -89,16 +89,18 @@ func supportedState(infoFeatureDeps) FeatureState { return FeatureStateSupported
 var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 	// Iteration-1 route groups: mounted and functional regardless of
 	// configuration.
-	"authority_hints":                  supportedState,
-	"published_trust_marks":            supportedState,
-	"keys":                             supportedState,
-	"kms":                              supportedState, // the /kms routes are always functional
-	"federation_endpoints":             supportedState,
-	"subordinates":                     supportedState,
-	"subordinate_jwks":                 supportedState,
-	"subordinate_metadata":             supportedState,
-	"subordinate_metadata_entity_type": supportedState,
-	"subordinate_metadata_policy":      supportedState,
+	"authority_hints":                         supportedState,
+	"published_trust_marks":                   supportedState,
+	"keys":                                    supportedState,
+	"kms":                                     supportedState, // the /kms routes are always functional
+	"federation_endpoints":                    supportedState,
+	"subordinates":                            supportedState,
+	"entity_configuration":                    supportedState,
+	"subordinate_config":                      supportedState,
+	"subordinate_jwks":                        supportedState,
+	"subordinate_metadata":                    supportedState,
+	"subordinate_metadata_entity_type":        supportedState,
+	"subordinate_metadata_policy":             supportedState,
 	"subordinate_metadata_policy_entity_type": supportedState,
 	"subordinate_constraints":                 supportedState,
 	"subordinate_statement":                   supportedState,

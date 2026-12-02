@@ -364,7 +364,7 @@ func (h *metadataHandlers) deleteEntityType(c fiber.Ctx) error {
 
 func registerEntityConfiguration(
 	r fiber.Router, addClaimsStore smodel.AdditionalClaimsStore, kv smodel.KeyValueStore,
-	fedEntity oidfed.FederationEntity,
+	fedEntity oidfed.FederationEntity, trustMarks smodel.PublishedTrustMarksStore, legacyOnly bool,
 ) {
 	g := r.Group("/entity-configuration")
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
@@ -378,32 +378,49 @@ func registerEntityConfiguration(
 		store: metaStore,
 		kv:    kv,
 	}
+	cfgHandlers := &ecConfigHandlers{
+		kv:         kv,
+		claims:     addClaimsStore,
+		meta:       metaStore,
+		trustMarks: trustMarks,
+	}
 
 	// Entity configuration
 	g.Get("/", ecHandlers.get)
 
-	// Additional claims
-	g.Get("/additional-claims", claimsHandlers.list)
-	withCacheWipe.Put("/additional-claims", claimsHandlers.set)
-	withCacheWipe.Post("/additional-claims", claimsHandlers.create)
-	g.Get("/additional-claims/:additionalClaimsID", claimsHandlers.get)
-	withCacheWipe.Put("/additional-claims/:additionalClaimsID", claimsHandlers.update)
-	withCacheWipe.Delete("/additional-claims/:additionalClaimsID", claimsHandlers.delete)
+	// Aggregate config (/entity-configuration/config)
+	cfg := g.Group("/config")
+	cfg.Get("/", cfgHandlers.get)
+	cfg.Put("/", cfgHandlers.put)
+	cfg.Patch("/", cfgHandlers.patch)
+	cfg.Delete("/", cfgHandlers.reset)
 
-	// Lifetime
-	g.Get("/lifetime", ltHandlers.get)
-	withCacheWipe.Put("/lifetime", ltHandlers.put)
+	// Granular per-piece routes are v1-only (the v2 spec omits them; the
+	// /entity-configuration/config aggregate is the v2 surface).
+	if legacyOnly {
+		// Additional claims
+		g.Get("/additional-claims", claimsHandlers.list)
+		withCacheWipe.Put("/additional-claims", claimsHandlers.set)
+		withCacheWipe.Post("/additional-claims", claimsHandlers.create)
+		g.Get("/additional-claims/:additionalClaimsID", claimsHandlers.get)
+		withCacheWipe.Put("/additional-claims/:additionalClaimsID", claimsHandlers.update)
+		withCacheWipe.Delete("/additional-claims/:additionalClaimsID", claimsHandlers.delete)
 
-	// Metadata
-	g.Get("/metadata", metaHandlers.getAll)
-	withCacheWipe.Put("/metadata", metaHandlers.putAll)
-	g.Get("/metadata/:entityType/:claim", metaHandlers.getClaim)
-	withCacheWipe.Put("/metadata/:entityType/:claim", metaHandlers.putClaim)
-	withCacheWipe.Delete("/metadata/:entityType/:claim", metaHandlers.deleteClaim)
-	g.Get("/metadata/:entityType", metaHandlers.getEntityType)
-	withCacheWipe.Put("/metadata/:entityType", metaHandlers.putEntityType)
-	withCacheWipe.Post("/metadata/:entityType", metaHandlers.postEntityType)
-	withCacheWipe.Delete("/metadata/:entityType", metaHandlers.deleteEntityType)
+		// Lifetime
+		g.Get("/lifetime", ltHandlers.get)
+		withCacheWipe.Put("/lifetime", ltHandlers.put)
+
+		// Metadata
+		g.Get("/metadata", metaHandlers.getAll)
+		withCacheWipe.Put("/metadata", metaHandlers.putAll)
+		g.Get("/metadata/:entityType/:claim", metaHandlers.getClaim)
+		withCacheWipe.Put("/metadata/:entityType/:claim", metaHandlers.putClaim)
+		withCacheWipe.Delete("/metadata/:entityType/:claim", metaHandlers.deleteClaim)
+		g.Get("/metadata/:entityType", metaHandlers.getEntityType)
+		withCacheWipe.Put("/metadata/:entityType", metaHandlers.putEntityType)
+		withCacheWipe.Post("/metadata/:entityType", metaHandlers.postEntityType)
+		withCacheWipe.Delete("/metadata/:entityType", metaHandlers.deleteEntityType)
+	}
 }
 
 // isUniqueConstraintError performs a cheap check across supported drivers.

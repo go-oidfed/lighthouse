@@ -16,12 +16,15 @@ import (
 func registerSubordinateKeys(
 	r fiber.Router,
 	storages model.Backends,
+	legacyOnly bool,
 ) {
 	g := r.Group("/subordinates/:subordinateID/jwks")
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(storages.Subordinates))
 
-	// GET / - Get subordinate JWKS
-	g.Get("/", handleGetSubordinateJWKS(storages.Subordinates))
+	// GET / - Get subordinate JWKS (v1-only; v2 uses GET /subordinates/{id})
+	if legacyOnly {
+		g.Get("/", handleGetSubordinateJWKS(storages.Subordinates))
+	}
 
 	// PUT / - Replace subordinate JWKS (transactional)
 	withCacheWipe.Put("/", handlePutSubordinateJWKS(storages))

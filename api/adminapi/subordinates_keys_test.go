@@ -32,7 +32,7 @@ func setupSubordinateKeysApp(t *testing.T) (*fiber.App, model.Backends) {
 	}
 
 	app := fiber.New()
-	registerSubordinateKeys(app, backends)
+	registerSubordinateKeys(app, backends, true)
 	return app, backends
 }
 

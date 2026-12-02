@@ -163,8 +163,14 @@ type UpdateSubordinate struct {
 // PUT semantics: every field is written from the body; fields omitted from the
 // body are reset to their zero/default value.
 type ReplaceSubordinate struct {
-	Description           string   `json:"description,omitempty"`
-	RegisteredEntityTypes []string `json:"registered_entity_types,omitempty"`
-	EnableJWKSUpdate      bool     `json:"enable_jwks_update,omitempty"`
-	JWKSPollInterval      int64    `json:"jwks_poll_interval,omitempty"`
+	Description           string                          `json:"description,omitempty"`
+	RegisteredEntityTypes []string                        `json:"registered_entity_types,omitempty"`
+	EnableJWKSUpdate      bool                            `json:"enable_jwks_update,omitempty"`
+	JWKSPollInterval      int64                           `json:"jwks_poll_interval,omitempty"`
+	AdditionalClaims      map[string]any                  `json:"additional_claims,omitempty"`
+	Crit                  []string                        `json:"crit,omitempty"`
+	JWKS                  *JWKS                           `json:"jwks,omitempty"`
+	Metadata              *oidfed.Metadata                `json:"metadata,omitempty"`
+	MetadataPolicy        *oidfed.MetadataPolicies        `json:"metadata_policy,omitempty"`
+	Constraints           *oidfed.ConstraintSpecification `json:"constraints,omitempty"`
 }

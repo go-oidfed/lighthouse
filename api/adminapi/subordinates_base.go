@@ -133,6 +133,11 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 
 func (h *subordinatesBaseHandlers) get(c fiber.Ctx) error {
 	id := c.Params("subordinateID")
+	// The DB id must be numeric; a non-numeric id (e.g. a removed v2 granular
+	// route name that now falls through to /:subordinateID) is not found.
+	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+		return writeNotFound(c, "subordinate not found")
+	}
 	info, err := h.storages.Subordinates.GetByDBID(id)
 	if err != nil {
 		return writeServerError(c, err)
@@ -149,6 +154,40 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 	var body model.UpdateSubordinate
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
+	}
+	// Extended fields are tri-state (absent / null / value) and are decoded
+	// directly: fiber's binder ignores json.RawMessage-backed fields.
+	var ext subordinateExtendedUpdate
+	if err := json.Unmarshal(c.Body(), &ext); err != nil {
+		return writeBadBody(c)
+	}
+	// Validate the new-field payloads up front (→ 400) before the transaction.
+	var extJWKS model.JWKS
+	if ext.JWKS.Set && !ext.JWKS.Null {
+		if err := json.Unmarshal(ext.JWKS.Raw, &extJWKS); err != nil {
+			return writeBadRequest(c, "invalid jwks")
+		}
+	}
+	for label, v := range map[string]patchJSONValue{
+		"additional_claims": ext.AdditionalClaims,
+		"metadata":          ext.Metadata,
+		"metadata_policy":   ext.MetadataPolicy,
+		"constraints":       ext.Constraints,
+	} {
+		if !v.Set || v.Null {
+			continue
+		}
+		var probe map[string]any
+		if err := json.Unmarshal(v.Raw, &probe); err != nil {
+			return writeBadRequest(c, "invalid "+label)
+		}
+	}
+	// crit is an array of claim names, not an object.
+	if ext.Crit.Set && !ext.Crit.Null {
+		var probe []string
+		if err := json.Unmarshal(ext.Crit.Raw, &probe); err != nil {
+			return writeBadRequest(c, "invalid crit")
+		}
 	}
 
 	var result *model.ExtendedSubordinateInfo
@@ -177,9 +216,83 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 			if body.JWKSPollInterval != nil {
 				existing.JWKSPollInterval = *body.JWKSPollInterval
 			}
+
+			// Metadata: nested objects merge recursively (RFC 7386); null clears.
+			if ext.Metadata.Set {
+				if ext.Metadata.Null {
+					existing.Metadata = nil
+				} else if merged, err := mergePatchObject[oidfed.Metadata](existing.Metadata, ext.Metadata.Raw); err != nil {
+					return err
+				} else {
+					existing.Metadata = merged
+				}
+			}
+			// Metadata policies: nested objects merge recursively; null clears.
+			if ext.MetadataPolicy.Set {
+				if ext.MetadataPolicy.Null {
+					existing.MetadataPolicy = nil
+				} else if merged, err := mergePatchObject[oidfed.MetadataPolicies](existing.MetadataPolicy, ext.MetadataPolicy.Raw); err != nil {
+					return err
+				} else {
+					existing.MetadataPolicy = merged
+				}
+			}
+			// Constraints: nested objects merge recursively; null clears.
+			if ext.Constraints.Set {
+				if ext.Constraints.Null {
+					existing.Constraints = nil
+				} else if merged, err := mergePatchObject[oidfed.ConstraintSpecification](existing.Constraints, ext.Constraints.Raw); err != nil {
+					return err
+				} else {
+					existing.Constraints = merged
+				}
+			}
 			if err = tx.Subordinates.Update(existing.EntityID, *existing); err != nil {
 				return err
 			}
+
+			// Additional claims + crit: present fields replace their part of the
+			// set; null clears. Bundled into one SetAdditionalClaims call.
+			if ext.AdditionalClaims.Set || ext.Crit.Set {
+				claimsMap := make(map[string]any)
+				critSet := []string(nil)
+				for _, cl := range existing.SubordinateAdditionalClaims {
+					claimsMap[cl.Claim] = cl.Value
+					if cl.Crit {
+						critSet = append(critSet, cl.Claim)
+					}
+				}
+				if ext.AdditionalClaims.Set {
+					if ext.AdditionalClaims.Null {
+						claimsMap = map[string]any{}
+					} else if err := json.Unmarshal(ext.AdditionalClaims.Raw, &claimsMap); err != nil {
+						return err
+					}
+				}
+				if ext.Crit.Set {
+					if ext.Crit.Null {
+						critSet = nil
+					} else if err := json.Unmarshal(ext.Crit.Raw, &critSet); err != nil {
+						return err
+					}
+				}
+				if _, err = tx.Subordinates.SetAdditionalClaims(id, ecClaimsFromConfig(claimsMap, critSet)); err != nil {
+					return err
+				}
+			}
+
+			// JWKS: object replaces the key set; null removes the association.
+			if ext.JWKS.Set {
+				if ext.JWKS.Null {
+					if err = tx.DB.Model(&model.ExtendedSubordinateInfo{}).
+						Where("id = ?", existing.ID).Update("jwks_id", nil).Error; err != nil {
+						return err
+					}
+				} else if _, err = tx.Subordinates.UpdateJWKSByDBID(id, extJWKS); err != nil {
+					return err
+				}
+			}
+
 			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents, existing.ID, model.EventTypeUpdated, WithStatus(existing.Status),
 				WithActor(GetActor(c)),
@@ -241,9 +354,30 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 			existing.SubordinateEntityTypes = subordinateEntityTypes
 			existing.EnableJWKSUpdate = body.EnableJWKSUpdate
 			existing.JWKSPollInterval = body.JWKSPollInterval
+
+			// Extended fields (full replacement: omitted resets to defaults).
+			existing.Metadata = body.Metadata
+			existing.MetadataPolicy = body.MetadataPolicy
+			existing.Constraints = body.Constraints
 			if err = tx.Subordinates.Update(existing.EntityID, *existing); err != nil {
 				return err
 			}
+
+			// Full-replace additional claims (map + crit).
+			claims := ecClaimsFromConfig(body.AdditionalClaims, body.Crit)
+			if _, err = tx.Subordinates.SetAdditionalClaims(id, claims); err != nil {
+				return err
+			}
+
+			// Full-replace JWKS: omitted resets to an empty key set.
+			jwks := model.JWKS{}
+			if body.JWKS != nil {
+				jwks = *body.JWKS
+			}
+			if _, err = tx.Subordinates.UpdateJWKSByDBID(id, jwks); err != nil {
+				return err
+			}
+
 			if err = RecordEventWithAudit(c,
 				tx.SubordinateEvents, existing.ID, model.EventTypeUpdated, WithStatus(existing.Status),
 				WithActor(GetActor(c)),
@@ -319,6 +453,17 @@ func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
 type statusChangeRequest struct {
 	Status         model.Status  `json:"status"`
 	ExpectedStatus *model.Status `json:"expected_status,omitempty"`
+}
+
+// subordinateExtendedUpdate captures the tri-state (absent / null / value)
+// extended subordinate PATCH fields, which plain pointers cannot represent.
+type subordinateExtendedUpdate struct {
+	AdditionalClaims patchJSONValue `json:"additional_claims"`
+	Crit             patchJSONValue `json:"crit"`
+	JWKS             patchJSONValue `json:"jwks"`
+	Metadata         patchJSONValue `json:"metadata"`
+	MetadataPolicy   patchJSONValue `json:"metadata_policy"`
+	Constraints      patchJSONValue `json:"constraints"`
 }
 
 func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {

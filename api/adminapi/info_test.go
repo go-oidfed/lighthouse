@@ -155,19 +155,21 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 	if info.SoftwareVersion == "" {
 		t.Error("software_version must not be empty")
 	}
-	for _, want := range []string{"authority_hints", "keys", "kms", "conditional_status", "subordinate_status"} {
+	for _, want := range []string{
+		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config",
+	} {
 		if got := info.Features[want]; got != string(FeatureStateSupported) {
 			t.Errorf("features[%q] = %q, want %q", want, got, string(FeatureStateSupported))
 		}
 	}
-	// Iteration-1: not implemented on v2 → absent from the map (a client MUST
+	// Iteration-1/4: not implemented on v2 → absent from the map (a client MUST
 	// treat an absent feature as unsupported).
 	for _, absent := range []string{
-		"audit_log", "entity_configuration", "subordinate_config",
+		"audit_log",
 		"enroll_check", "trust_mark_instances", "users",
 	} {
 		if _, ok := info.Features[absent]; ok {
-			t.Errorf("features must not contain %q (unsupported in iteration 1), got %v", absent, info.Features)
+			t.Errorf("features must not contain %q (unsupported), got %v", absent, info.Features)
 		}
 	}
 	// Implemented but not enabled for this instance → disabled. The mock has

@@ -40,20 +40,24 @@ func RegisterSubordinateHandlers(
 	// Register general endpoints first (routes without :subordinateID in the path)
 	// These must be registered before subordinate-specific routes to avoid conflicts
 
-	// General metadata policies: {paths.GeneralMetadataPolicies}/*
-	registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV)
+	// General subordinate config is covered on v2 by the /subordinates/config
+	// aggregate; the per-piece general routes below are v1-only (withHistory).
+	if withHistory {
+		// General metadata policies: {paths.GeneralMetadataPolicies}/*
+		registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV)
+		// General constraints: /subordinates/constraints/*
+		registerGeneralConstraints(r, storages.KV)
+		// General additional claims: /subordinates/additional-claims/*
+		registerGeneralAdditionalClaims(r, storages.KV)
+		// General lifetime: /subordinates/lifetime
+		registerGeneralSubordinateLifetime(r, storages.KV)
+	}
 
 	// General metadata policy crit: /subordinates/metadata-policy-crit/*
 	registerSubordinateMetadataPolicyCrit(r, storages.KV)
 
-	// General constraints: /subordinates/constraints/*
-	registerGeneralConstraints(r, storages.KV)
-
-	// General additional claims: /subordinates/additional-claims/*
-	registerGeneralAdditionalClaims(r, storages.KV)
-
-	// General lifetime: /subordinates/lifetime
-	registerGeneralSubordinateLifetime(r, storages.KV)
+	// General subordinate config aggregate: /subordinates/config
+	registerSubordinateConfig(r, storages.KV)
 
 	// Base CRUD operations: /subordinates, /subordinates/:subordinateID, etc.
 	registerSubordinatesBase(r, storages, ctrl, withHistory)
@@ -71,8 +75,12 @@ func RegisterSubordinateHandlers(
 	registerSubordinateConstraints(r, storages)
 
 	// Subordinate-specific JWKS: /subordinates/:subordinateID/jwks/*
-	registerSubordinateKeys(r, storages)
+	// v2 keeps PUT/POST/DELETE but drops the granular GET (v1-only).
+	registerSubordinateKeys(r, storages, withHistory)
 
 	// Subordinate-specific additional claims: /subordinates/:subordinateID/additional-claims/*
-	registerSubordinateAdditionalClaims(r, storages)
+	// v1-only on v2; the per-sub claims are folded into PUT/PATCH {id}.
+	if withHistory {
+		registerSubordinateAdditionalClaims(r, storages)
+	}
 }

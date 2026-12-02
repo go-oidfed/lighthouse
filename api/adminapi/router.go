@@ -264,7 +264,7 @@ func registerAPI(
 	}
 
 	// Entity Configuration
-	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity)
+	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity, storages.PublishedTrustMarks, mountLegacyOnly)
 	// Authority Hints
 	registerAuthorityHints(r, paths.AuthorityHints, storages.AuthorityHints, opts.jwksUpdateHookApplier())
 	// Keys (with transaction support for key rotation)

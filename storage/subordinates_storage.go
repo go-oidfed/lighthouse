@@ -654,7 +654,7 @@ func (s *SubordinateStorage) SetAdditionalClaims(
 	err = s.db.Transaction(
 		func(tx *gorm.DB) error {
 			// Delete existing claims
-			if err := tx.Where(
+			if err := tx.Unscoped().Where(
 				"subordinate_id = ?", subID,
 			).Delete(&model.SubordinateAdditionalClaim{}).Error; err != nil {
 				return errors.Wrap(err, "failed to delete existing claims")

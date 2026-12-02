@@ -16,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"gorm.io/datatypes"
 
+	"github.com/go-oidfed/lighthouse/storage"
 	smodel "github.com/go-oidfed/lighthouse/storage/model"
 )
 
@@ -131,7 +132,10 @@ func setupEntityConfigTestApp(
 	kv smodel.KeyValueStore,
 ) *fiber.App {
 	app := fiber.New()
-	registerEntityConfiguration(app, claims, kv, fedEntity)
+	tmStore := &mockPublishedTrustMarksStore{
+		listFn: func() ([]smodel.PublishedTrustMark, error) { return nil, nil },
+	}
+	registerEntityConfiguration(app, claims, kv, fedEntity, tmStore, true)
 	return app
 }
 
@@ -2344,4 +2348,103 @@ func TestDeleteMetadataEntityType(t *testing.T) {
 			requireStatus(t, resp, bodyBytes, 500)
 		},
 	)
+}
+
+// TestEntityConfigurationConfigAggregate exercises the v2
+// /entity-configuration/config aggregate: GET assembles the per-piece
+// settings, PUT replaces holistically (and round-trips with the granular
+// routes), PATCH merge-updates metadata recursively, DELETE resets to defaults.
+func TestEntityConfigurationConfigAggregate(t *testing.T) {
+	t.Parallel()
+	app := setupV1V2App(t)
+	base := "/api/admin/v2/entity-configuration/config"
+
+	// Fresh: defaults.
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", base, nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var got entityConfigConfig
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse GET: %v", err)
+	}
+	if got.Lifetime != int64(storage.DefaultEntityConfigurationLifetime.Seconds()) {
+		t.Errorf("default lifetime = %d, want %d", got.Lifetime, int64(storage.DefaultEntityConfigurationLifetime.Seconds()))
+	}
+	if len(got.AdditionalClaims) != 0 || len(got.Crit) != 0 || len(got.Metadata) != 0 {
+		t.Errorf("default config must be empty besides lifetime: %+v", got)
+	}
+
+	// PUT: full replacement with lifetime + claims + crit + metadata.
+	putBody := `{"lifetime":3600,"additional_claims":{"org_name":"ACME","scope":["openid","email"]},"crit":["org_name"],"metadata":{"federation_entity":{"org_name":"ACME","contacts":["admin@example.org"]}}}`
+	req := httptest.NewRequest("PUT", base, strings.NewReader(putBody))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse PUT: %v", err)
+	}
+	if got.Lifetime != 3600 {
+		t.Errorf("PUT lifetime = %d, want 3600", got.Lifetime)
+	}
+	if got.AdditionalClaims["org_name"] != "ACME" {
+		t.Errorf("PUT additional_claims.org_name = %v", got.AdditionalClaims["org_name"])
+	}
+	if len(got.Crit) != 1 || got.Crit[0] != "org_name" {
+		t.Errorf("PUT crit = %v, want [org_name]", got.Crit)
+	}
+	if string(got.Metadata["federation_entity"]["org_name"]) != `"ACME"` {
+		t.Errorf("PUT metadata org_name = %s", got.Metadata["federation_entity"]["org_name"])
+	}
+
+	// Round-trip: the granular metadata + additional-claims routes see the same.
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/metadata", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var meta map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &meta); err != nil {
+		t.Fatalf("parse granular metadata: %v", err)
+	}
+	if string(meta["federation_entity"]["contacts"]) != `["admin@example.org"]` {
+		t.Errorf("granular metadata contacts = %s", meta["federation_entity"]["contacts"])
+	}
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/additional-claims", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var claims []smodel.EntityConfigurationAdditionalClaim
+	if err := json.Unmarshal(body, &claims); err != nil {
+		t.Fatalf("parse granular claims: %v", err)
+	}
+	if len(claims) != 2 {
+		t.Errorf("granular claims count = %d, want 2", len(claims))
+	}
+
+	// PATCH: merge metadata recursively (preserve org_name contacts, add display_name).
+	patchBody := `{"metadata":{"federation_entity":{"display_name":"ACME Inc"}}}`
+	req = httptest.NewRequest("PATCH", base, strings.NewReader(patchBody))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse PATCH: %v", err)
+	}
+	fe := got.Metadata["federation_entity"]
+	if _, ok := fe["org_name"]; !ok {
+		t.Errorf("PATCH metadata lost org_name (must merge), got %s", body)
+	}
+	if string(fe["display_name"]) != `"ACME Inc"` {
+		t.Errorf("PATCH metadata display_name = %s", fe["display_name"])
+	}
+
+	// DELETE: reset to defaults.
+	resp, body = doRequest(t, app, httptest.NewRequest("DELETE", base, nil))
+	requireStatus(t, resp, body, http.StatusNoContent)
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", base, nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var gotAfter entityConfigConfig
+	if err := json.Unmarshal(body, &gotAfter); err != nil {
+		t.Fatalf("parse GET after delete: %v", err)
+	}
+	if gotAfter.Lifetime != int64(storage.DefaultEntityConfigurationLifetime.Seconds()) {
+		t.Errorf("post-delete lifetime = %d, want default", gotAfter.Lifetime)
+	}
+	if len(gotAfter.AdditionalClaims) != 0 || len(gotAfter.Metadata) != 0 {
+		t.Errorf("post-delete config must be defaults: %+v", gotAfter)
+	}
 }

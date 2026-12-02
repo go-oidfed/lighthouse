@@ -367,3 +367,125 @@ func TestOpenAPIV1KeepsLegacyHistory(t *testing.T) {
 		t.Error("v1 spec must not advertise AuditLog")
 	}
 }
+
+// TestOpenAPIV2EntityConfigurationConfig locks the v2 entity-configuration
+// aggregate contract: /entity-configuration/config exposes GET/PUT/PATCH/DELETE
+// with PUT→EntityConfigurationConfig (full replacement) and
+// PATCH→PatchEntityConfigurationConfig (partial), and both schemas define the
+// aggregate fields (lifetime, additional_claims, crit, metadata, trust_marks).
+func TestOpenAPIV2EntityConfigurationConfig(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	const cfgPath = "/api/admin/v2/entity-configuration/config"
+	for _, m := range []string{"get", "put", "patch", "delete"} {
+		if op := pathOp(paths, cfgPath, m); op == nil {
+			t.Errorf("v2 spec must define %s %s", m, cfgPath)
+		}
+	}
+	if got := requestSchema(pathOp(paths, cfgPath, "put")); got != "EntityConfigurationConfig" {
+		t.Errorf("%s PUT requestBody = %q, want EntityConfigurationConfig", cfgPath, got)
+	}
+	if got := requestSchema(pathOp(paths, cfgPath, "patch")); got != "PatchEntityConfigurationConfig" {
+		t.Errorf("%s PATCH requestBody = %q, want PatchEntityConfigurationConfig", cfgPath, got)
+	}
+
+	for _, name := range []string{"EntityConfigurationConfig", "PatchEntityConfigurationConfig"} {
+		scheme, ok := schemas[name].(map[string]any)
+		if !ok {
+			t.Errorf("v2 spec must define schema %s", name)
+			continue
+		}
+		props, _ := scheme["properties"].(map[string]any)
+		for _, field := range []string{"lifetime", "additional_claims", "crit", "metadata", "trust_marks"} {
+			if _, ok := props[field]; !ok {
+				t.Errorf("schema %s must define property %s", name, field)
+			}
+		}
+	}
+}
+
+// TestOpenAPIV2SubordinateConfig locks the v2 subordinates/config aggregate
+// contract: GET/PUT/PATCH/DELETE on /api/admin/v2/subordinates/config with
+// PUT→SubordinateConfig (full replacement) and PATCH→PatchSubordinateConfig
+// (partial), and both schemas define the aggregate fields.
+func TestOpenAPIV2SubordinateConfig(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	const cfgPath = "/api/admin/v2/subordinates/config"
+	for _, m := range []string{"get", "put", "patch", "delete"} {
+		if op := pathOp(paths, cfgPath, m); op == nil {
+			t.Errorf("v2 spec must define %s %s", m, cfgPath)
+		}
+	}
+	if got := requestSchema(pathOp(paths, cfgPath, "put")); got != "SubordinateConfig" {
+		t.Errorf("%s PUT requestBody = %q, want SubordinateConfig", cfgPath, got)
+	}
+	if got := requestSchema(pathOp(paths, cfgPath, "patch")); got != "PatchSubordinateConfig" {
+		t.Errorf("%s PATCH requestBody = %q, want PatchSubordinateConfig", cfgPath, got)
+	}
+	for _, name := range []string{"SubordinateConfig", "PatchSubordinateConfig"} {
+		scheme, ok := schemas[name].(map[string]any)
+		if !ok {
+			t.Errorf("v2 spec must define schema %s", name)
+			continue
+		}
+		props, _ := scheme["properties"].(map[string]any)
+		for _, field := range []string{"lifetime", "additional_claims", "crit", "constraints", "metadata_policy"} {
+			if _, ok := props[field]; !ok {
+				t.Errorf("schema %s must define property %s", name, field)
+			}
+		}
+	}
+}
+
+// TestOpenAPIV2ExtendedSubordinateWriteModel locks iteration-4c: the v2
+// ReplaceSubordinate (PUT) and UpdateSubordinate (PATCH) schemas define the
+// extended write fields (additional_claims, crit, jwks, metadata,
+// metadata_policy, constraints) beyond the legacy flat fields.
+func TestOpenAPIV2ExtendedSubordinateWriteModel(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	ext := []string{"additional_claims", "crit", "jwks", "metadata", "metadata_policy", "constraints"}
+	for _, name := range []string{"ReplaceSubordinate", "UpdateSubordinate"} {
+		scheme, ok := schemas[name].(map[string]any)
+		if !ok {
+			t.Errorf("v2 spec must define schema %s", name)
+			continue
+		}
+		props, _ := scheme["properties"].(map[string]any)
+		for _, f := range ext {
+			if _, ok := props[f]; !ok {
+				t.Errorf("schema %s must define property %s", name, f)
+			}
+		}
+	}
+}
