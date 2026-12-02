@@ -388,12 +388,15 @@ func registerEntityConfiguration(
 	// Entity configuration
 	g.Get("/", ecHandlers.get)
 
-	// Aggregate config (/entity-configuration/config)
-	cfg := g.Group("/config")
-	cfg.Get("/", cfgHandlers.get)
-	cfg.Put("/", cfgHandlers.put)
-	cfg.Patch("/", cfgHandlers.patch)
-	cfg.Delete("/", cfgHandlers.reset)
+	// Aggregate config (/entity-configuration/config) — v2 only (the v1 spec
+	// has no such resource; v1 keeps its granular routes below).
+	if !legacyOnly {
+		cfg := g.Group("/config")
+		cfg.Get("/", cfgHandlers.get)
+		cfg.Put("/", cfgHandlers.put)
+		cfg.Patch("/", cfgHandlers.patch)
+		cfg.Delete("/", cfgHandlers.reset)
+	}
 
 	// Granular per-piece routes are v1-only (the v2 spec omits them; the
 	// /entity-configuration/config aggregate is the v2 surface).

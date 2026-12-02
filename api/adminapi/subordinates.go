@@ -56,8 +56,10 @@ func RegisterSubordinateHandlers(
 	// General metadata policy crit: /subordinates/metadata-policy-crit/*
 	registerSubordinateMetadataPolicyCrit(r, storages.KV)
 
-	// General subordinate config aggregate: /subordinates/config
-	registerSubordinateConfig(r, storages.KV)
+	// General subordinate config aggregate: /subordinates/config (v2 only).
+	if !withHistory {
+		registerSubordinateConfig(r, storages.KV)
+	}
 
 	// Base CRUD operations: /subordinates, /subordinates/:subordinateID, etc.
 	registerSubordinatesBase(r, storages, ctrl, withHistory)

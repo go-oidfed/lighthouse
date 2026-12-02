@@ -156,7 +156,7 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 		t.Error("software_version must not be empty")
 	}
 	for _, want := range []string{
-		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config", "enroll_check", "trust_mark_instances",
+		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config", "enroll_check", "trust_mark_instances", "audit_log",
 	} {
 		if got := info.Features[want]; got != string(FeatureStateSupported) {
 			t.Errorf("features[%q] = %q, want %q", want, got, string(FeatureStateSupported))
@@ -165,7 +165,6 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 	// Iteration-1/4: not implemented on v2 → absent from the map (a client MUST
 	// treat an absent feature as unsupported).
 	for _, absent := range []string{
-		"audit_log",
 		"users",
 	} {
 		if _, ok := info.Features[absent]; ok {

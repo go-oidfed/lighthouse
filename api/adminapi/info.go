@@ -92,12 +92,13 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 	"authority_hints":                  supportedState,
 	"published_trust_marks":            supportedState,
 	"keys":                             supportedState,
-	"kms":                              supportedState, // the /kms routes are always functional
+	"kms":                              supportedState,
 	"federation_endpoints":             supportedState,
 	"subordinates":                     supportedState,
+	"audit_log":                        supportedState,
 	"entity_configuration":             supportedState,
 	"subordinate_config":               supportedState,
-	"enroll_check":                     supportedState, // POST /subordinates/{id}/enroll-check (iteration 6b)
+	"enroll_check":                     supportedState,
 	"subordinate_jwks":                 supportedState,
 	"subordinate_metadata":             supportedState,
 	"subordinate_metadata_entity_type": supportedState,

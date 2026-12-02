@@ -281,20 +281,25 @@ func registerAPI(
 	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator)
 	// Subordinates - all handlers registered via single entry point (with transaction support)
 	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl, mountLegacyOnly)
-	// Enroll check: preview the enroll entity checker's decision for a subordinate.
+	// Enroll check: preview the enroll entity checker's decision for a
+	// subordinate (v2 only; the v1 spec has no such route).
 	var enrollChecker func() EnrollChecker
 	if opts != nil {
 		enrollChecker = opts.EnrollChecker
 	}
-	registerEnrollCheck(r, storages, enrollChecker)
+	if !mountLegacyOnly {
+		registerEnrollCheck(r, storages, enrollChecker)
+	}
 	// Trust Mark Types and Issuance (with transaction support)
 	registerTrustMarkTypes(r, storages)
 	// Global Owners and Issuers
 	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes)
 	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes)
 	registerTrustMarkIssuance(r, storages.TrustMarkSpecs, opts.trustMarkCacheInvalidator())
-	// Issued trust mark instances list (iteration 6a).
-	registerTrustMarkInstances(r, storages.TrustMarkInstances)
+	// Issued trust mark instances list (iteration 6a) — v2 only.
+	if !mountLegacyOnly {
+		registerTrustMarkInstances(r, storages.TrustMarkInstances)
+	}
 	// Trust Anchors (TA repository management)
 	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
 	// Federation Endpoints (dynamic endpoint management)
