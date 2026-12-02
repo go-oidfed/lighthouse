@@ -1430,7 +1430,7 @@ func setupGeneralMetadataPoliciesApp(t *testing.T) (*fiber.App, model.Backends) 
 	}
 
 	app := fiber.New()
-	registerGeneralMetadataPolicies(app, "/subordinates/metadata-policies", backends.KV)
+	registerGeneralMetadataPolicies(app, "/subordinates/metadata-policies", backends.KV, true)
 	return app, backends
 }
 

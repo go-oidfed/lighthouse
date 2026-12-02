@@ -71,8 +71,14 @@ func (s *KeyValueStorage) Set(scope, key string, value datatypes.JSON) error {
 }
 
 // Delete removes a (scope, key) pair. No error if it's missing.
+//
+// Hard delete (Unscoped): key_values is addressed by its (scope, key)
+// primary key, and no consumer relies on tombstones. A soft delete would
+// leave the row behind with deleted_at set, and Set's upsert (which only
+// updates value/updated_at) cannot clear it — the key would be dead forever
+// after any delete-then-set cycle.
 func (s *KeyValueStorage) Delete(scope, key string) error {
-	return s.db.Where(
+	return s.db.Unscoped().Where(
 		&model.KeyValue{
 			Scope: scope,
 			Key:   key,

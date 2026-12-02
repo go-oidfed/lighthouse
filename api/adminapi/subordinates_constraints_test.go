@@ -734,7 +734,7 @@ func setupGeneralConstraintsApp(t *testing.T) (*fiber.App, model.Backends) {
 	}
 
 	app := fiber.New()
-	registerGeneralConstraints(app, backends.KV)
+	registerGeneralConstraints(app, backends.KV, true)
 	return app, backends
 }
 

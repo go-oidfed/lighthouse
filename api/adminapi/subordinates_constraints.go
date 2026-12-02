@@ -563,6 +563,15 @@ func (h *generalConstraintsHandlers) patchAll(c fiber.Ctx) error {
 	return c.JSON(merged)
 }
 
+// deleteAll removes the general constraints entirely (the entity statement
+// carries none); reset equivalent of the v2 deleteGeneralConstraints op.
+func (h *generalConstraintsHandlers) deleteAll(c fiber.Ctx) error {
+	if err := h.store.save(nil); err != nil {
+		return writeServerError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func (h *generalConstraintsHandlers) getAllowedEntityTypes(c fiber.Ctx) error {
 	cs, found, err := h.store.load()
 	if err != nil {
@@ -767,7 +776,7 @@ func registerSubordinateConstraints(r fiber.Router, storages model.Backends) {
 }
 
 // registerGeneralConstraints registers general constraint endpoints.
-func registerGeneralConstraints(r fiber.Router, kv model.KeyValueStore) {
+func registerGeneralConstraints(r fiber.Router, kv model.KeyValueStore, legacyOnly bool) {
 	g := r.Group("/subordinates/constraints")
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(nil))
 
@@ -777,6 +786,10 @@ func registerGeneralConstraints(r fiber.Router, kv model.KeyValueStore) {
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
 	withCacheWipe.Patch("/", h.patchAll)
+	// DELETE (reset to defaults) is a v2-spec operation; v1's frozen spec has none.
+	if !legacyOnly {
+		withCacheWipe.Delete("/", h.deleteAll)
+	}
 
 	g.Get("/allowed-entity-types", h.getAllowedEntityTypes)
 	withCacheWipe.Put("/allowed-entity-types", h.putAllowedEntityTypes)

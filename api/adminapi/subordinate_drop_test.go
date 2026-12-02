@@ -25,8 +25,6 @@ func TestV2DropsGranularRoutes(t *testing.T) {
 		"/api/admin/v2/entity-configuration/additional-claims",
 		"/api/admin/v2/entity-configuration/additional-claims/1",
 		"/api/admin/v2/subordinates/lifetime",
-		"/api/admin/v2/subordinates/constraints",
-		"/api/admin/v2/subordinates/metadata-policy",
 		"/api/admin/v2/subordinates/additional-claims",
 		"/api/admin/v2/subordinates/" + id + "/additional-claims",
 		"/api/admin/v2/subordinates/" + id + "/jwks",
@@ -62,6 +60,34 @@ func TestV2DropsGranularRoutes(t *testing.T) {
 		resp, _ := doRequest(t, app, httptest.NewRequest("GET", path, nil))
 		if resp.StatusCode != http.StatusOK {
 			t.Errorf("v2 GET %s must remain (aggregate), status %d", path, resp.StatusCode)
+		}
+	}
+
+	// v2 general constraints + metadata-policy aggregates serve GET/PUT/PATCH/DELETE
+	// (v2 spec: general_constraints / general_metadata_policy); they must NOT fall
+	// through to the /:subordinateID route ("subordinate not found").
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/admin/v2/subordinates/constraints", `{"max_path_length": 3}`},
+		{"/api/admin/v2/subordinates/metadata-policy", `{"openid_relying_party": {"authorization_endpoint": {"value": ["https://rp.example"]}}}`},
+	} {
+		put := httptest.NewRequest("PUT", tc.path, strings.NewReader(tc.body))
+		put.Header.Set("Content-Type", "application/json")
+		if resp, body := doRequest(t, app, put); resp.StatusCode != http.StatusOK {
+			t.Errorf("v2 PUT %s = %d (want 200), body %s", tc.path, resp.StatusCode, body)
+		}
+		if resp, _ := doRequest(t, app, httptest.NewRequest("GET", tc.path, nil)); resp.StatusCode != http.StatusOK {
+			t.Errorf("v2 GET %s after PUT = %d (want 200)", tc.path, resp.StatusCode)
+		}
+		patch := httptest.NewRequest("PATCH", tc.path, strings.NewReader(`{}`))
+		patch.Header.Set("Content-Type", "application/json")
+		if resp, body := doRequest(t, app, patch); resp.StatusCode != http.StatusOK {
+			t.Errorf("v2 PATCH %s = %d (want 200), body %s", tc.path, resp.StatusCode, body)
+		}
+		if resp, _ := doRequest(t, app, httptest.NewRequest("DELETE", tc.path, nil)); resp.StatusCode != http.StatusNoContent {
+			t.Errorf("v2 DELETE %s = %d (want 204)", tc.path, resp.StatusCode)
 		}
 	}
 

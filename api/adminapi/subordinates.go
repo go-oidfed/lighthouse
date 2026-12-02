@@ -41,12 +41,15 @@ func RegisterSubordinateHandlers(
 	// These must be registered before subordinate-specific routes to avoid conflicts
 
 	// General subordinate config is covered on v2 by the /subordinates/config
-	// aggregate; the per-piece general routes below are v1-only (withHistory).
+	// aggregate; the general constraints and metadata-policy aggregates stay
+	// mounted on both versions (v2 spec: general_constraints /
+	// general_metadata_policy paths), while the per-piece general routes
+	// (additional claims, lifetime) are v1-only (withHistory).
+	// General metadata policies: {paths.GeneralMetadataPolicies}/*
+	registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV, withHistory)
+	// General constraints: /subordinates/constraints/*
+	registerGeneralConstraints(r, storages.KV, withHistory)
 	if withHistory {
-		// General metadata policies: {paths.GeneralMetadataPolicies}/*
-		registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV)
-		// General constraints: /subordinates/constraints/*
-		registerGeneralConstraints(r, storages.KV)
 		// General additional claims: /subordinates/additional-claims/*
 		registerGeneralAdditionalClaims(r, storages.KV)
 		// General lifetime: /subordinates/lifetime

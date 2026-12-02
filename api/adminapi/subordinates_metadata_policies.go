@@ -29,6 +29,9 @@ func (s *generalMetadataPolicyStore) load() (*oidfed.MetadataPolicies, bool, err
 }
 
 func (s *generalMetadataPolicyStore) save(mp *oidfed.MetadataPolicies) error {
+	if mp == nil {
+		return s.kv.Delete(model.KeyValueScopeSubordinateStatement, model.KeyValueKeyMetadataPolicy)
+	}
 	return s.kv.SetAny(model.KeyValueScopeSubordinateStatement, model.KeyValueKeyMetadataPolicy, *mp)
 }
 
@@ -86,6 +89,15 @@ func (h *generalPolicyHandlers) patchAll(c fiber.Ctx) error {
 		return writeServerError(c, err)
 	}
 	return c.JSON(merged)
+}
+
+// deleteAll removes the general metadata policies entirely (reset equivalent
+// of the v2 deleteGeneralMetadataPolicies op).
+func (h *generalPolicyHandlers) deleteAll(c fiber.Ctx) error {
+	if err := h.store.save(nil); err != nil {
+		return writeServerError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (h *generalPolicyHandlers) getEntityType(c fiber.Ctx) error {
@@ -987,7 +999,7 @@ func (h *metadataPolicyCritHandlers) delete(c fiber.Ctx) error {
 }
 
 // registerGeneralMetadataPolicies registers general metadata policy endpoints (no subordinateID).
-func registerGeneralMetadataPolicies(r fiber.Router, basePath string, kv model.KeyValueStore) {
+func registerGeneralMetadataPolicies(r fiber.Router, basePath string, kv model.KeyValueStore, legacyOnly bool) {
 	g := r.Group(basePath)
 	withCacheWipe := g.Use(subordinateStatementsCacheInvalidationMiddleware(nil))
 
@@ -997,6 +1009,10 @@ func registerGeneralMetadataPolicies(r fiber.Router, basePath string, kv model.K
 	g.Get("/", h.getAll)
 	withCacheWipe.Put("/", h.putAll)
 	withCacheWipe.Patch("/", h.patchAll)
+	// DELETE (reset to defaults) is a v2-spec operation; v1's frozen spec has none.
+	if !legacyOnly {
+		withCacheWipe.Delete("/", h.deleteAll)
+	}
 
 	g.Get("/:entityType", h.getEntityType)
 	withCacheWipe.Put("/:entityType", h.putEntityType)
