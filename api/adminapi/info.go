@@ -114,6 +114,7 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 	"trust_mark_issuers":                      supportedState,
 	"trust_mark_owners":                       supportedState,
 	"eligibility_check":                       supportedState,
+	"trust_mark_instances":                    supportedState,
 
 	// Status-changing routes accept expected_status (compare-and-swap; a
 	// mismatch answers 409 and changes nothing) and PUT /status is

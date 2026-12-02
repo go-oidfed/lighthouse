@@ -32,6 +32,53 @@ func (s *IssuedTrustMarkInstanceStorage) Create(instance *model.IssuedTrustMarkI
 	return nil
 }
 
+// List returns the instances matching query, newest first (created_at DESC,
+// jti), plus the total number of matches before limit/offset. The state
+// filter is evaluated at query time against the revoked flag and expires_at.
+func (s *IssuedTrustMarkInstanceStorage) List(
+	query model.TrustMarkInstanceQuery,
+) ([]model.IssuedTrustMarkInstance, int, error) {
+	now := int(time.Now().Unix())
+	db := s.db.Model(&model.IssuedTrustMarkInstance{})
+	if query.TrustMarkType != "" {
+		db = db.Where("trust_mark_type = ?", query.TrustMarkType)
+	}
+	if query.Subject != "" {
+		db = db.Where("subject = ?", query.Subject)
+	}
+	switch query.State {
+	case model.TrustMarkStatusActive:
+		db = db.Where("revoked = ? AND (expires_at = 0 OR expires_at > ?)", false, now)
+	case model.TrustMarkStatusRevoked:
+		db = db.Where("revoked = ?", true)
+	case model.TrustMarkStatusExpired:
+		db = db.Where("revoked = ? AND expires_at != 0 AND expires_at <= ?", false, now)
+	}
+
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, errors.Wrap(err, "issued_trust_mark_instances: count failed")
+	}
+
+	limit := query.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if query.Offset < 0 {
+		query.Offset = 0
+	}
+
+	var instances []model.IssuedTrustMarkInstance
+	if err := db.Order("created_at DESC").Order("jti").
+		Limit(limit).Offset(query.Offset).Find(&instances).Error; err != nil {
+		return nil, 0, errors.Wrap(err, "issued_trust_mark_instances: list failed")
+	}
+	return instances, int(total), nil
+}
+
 // GetByJTI retrieves an instance by its JTI (JWT ID).
 func (s *IssuedTrustMarkInstanceStorage) GetByJTI(jti string) (*model.IssuedTrustMarkInstance, error) {
 	var instance model.IssuedTrustMarkInstance

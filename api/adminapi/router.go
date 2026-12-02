@@ -293,6 +293,8 @@ func registerAPI(
 	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes)
 	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes)
 	registerTrustMarkIssuance(r, storages.TrustMarkSpecs, opts.trustMarkCacheInvalidator())
+	// Issued trust mark instances list (iteration 6a).
+	registerTrustMarkInstances(r, storages.TrustMarkInstances)
 	// Trust Anchors (TA repository management)
 	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
 	// Federation Endpoints (dynamic endpoint management)

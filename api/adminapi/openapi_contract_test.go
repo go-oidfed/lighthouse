@@ -541,3 +541,55 @@ func docPathMap(doc map[string]any) map[string]any {
 	p, _ := doc["paths"].(map[string]any)
 	return p
 }
+
+// TestOpenAPIV2TrustMarkInstances locks the v2 issued-instances contract:
+// GET /trust-marks/instances resolves with the state/limit/offset filters,
+// and TrustMarkInstance requires jti/trust_mark_type/subject/issued_at/
+// expires_at/state.
+func TestOpenAPIV2TrustMarkInstances(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	paths := docPathMap(doc)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+
+	const p = "/api/admin/v2/trust-marks/instances"
+	op := pathOp(paths, p, "get")
+	if op == nil {
+		t.Fatalf("v2 spec must define GET %s", p)
+	}
+	for _, param := range []string{"trust_mark_type", "sub", "state", "limit", "offset"} {
+		params, _ := op["parameters"].([]any)
+		found := false
+		for _, pp := range params {
+			m, _ := pp.(map[string]any)
+			if n, _ := m["name"].(string); n == param {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("GET %s must define query param %q", p, param)
+		}
+	}
+	scheme, _ := schemas["TrustMarkInstance"].(map[string]any)
+	required, _ := scheme["required"].([]any)
+	for _, want := range []string{"jti", "trust_mark_type", "subject", "issued_at", "expires_at", "state"} {
+		found := false
+		for _, r := range required {
+			if r == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("TrustMarkInstance must require %q", want)
+		}
+	}
+}

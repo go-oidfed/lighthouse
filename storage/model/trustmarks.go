@@ -101,10 +101,27 @@ const (
 	TrustMarkStatusInvalid TrustMarkInstanceStatus = "invalid"
 )
 
+// TrustMarkInstanceQuery parameterizes IssuedTrustMarkInstanceStore.List.
+type TrustMarkInstanceQuery struct {
+	// TrustMarkType, when non-empty, filters to instances of this type.
+	TrustMarkType string
+	// Subject, when non-empty, filters to instances issued to this entity.
+	Subject string
+	// State filters by derived validity ("" = any, or one of the
+	// TrustMarkStatus* constants). It is evaluated at query time.
+	State TrustMarkInstanceStatus
+	// Limit caps the page size; Offset skips rows (0 == first page).
+	Limit  int
+	Offset int
+}
+
 // IssuedTrustMarkInstanceStore provides operations for tracking issued trust mark instances
 type IssuedTrustMarkInstanceStore interface {
 	// Create records a new issued trust mark instance
 	Create(instance *IssuedTrustMarkInstance) error
+	// List returns the matching instances newest first (created_at DESC, jti)
+	// plus the total number of matches (before limit/offset).
+	List(query TrustMarkInstanceQuery) ([]IssuedTrustMarkInstance, int, error)
 	// GetByJTI retrieves an instance by its JTI (JWT ID)
 	GetByJTI(jti string) (*IssuedTrustMarkInstance, error)
 	// Revoke marks a trust mark instance as revoked
