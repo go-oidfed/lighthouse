@@ -37,7 +37,7 @@ var privilegeImplies = map[string][]string{
 // GET /info to report the caller's effective privileges.
 var privilegeGroups = []string{
 	"users", "keys", "kms", "subordinates", "enroll_check", "trust_marks",
-	"trust_anchors", "federation_endpoints", "auditlog", "tokens",
+	"trust_anchors", "federation_endpoints", "auditlog", "tokens", "stats",
 }
 
 // principalPrivileges returns the authenticated principal's parsed grants, or
@@ -121,6 +121,7 @@ var privilegePathRules = []privilegePathRule{
 	{hasPrefix("/users"), "users"},
 	{hasPrefix("/tokens"), "tokens"},
 	{hasPrefix("/auditlog"), "auditlog"},
+	{hasPrefix("/stats"), "stats"},
 }
 
 func hasPrefix(prefix string) func(string) bool {

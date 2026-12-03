@@ -46,6 +46,7 @@ func privilegeApp(t *testing.T, users model.UsersStore, tokens model.TokenStore)
 	grp.Post("/subordinates", echo)
 	grp.Get("/subordinates/:id/enroll-check", echo)
 	grp.Get("/auditlog", echo)
+	grp.Get("/stats/summary", echo)
 	grp.Get("/info", echo) // ungated
 	return app
 }
@@ -183,6 +184,19 @@ func TestPrivilegeEnforcement(t *testing.T) {
 		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/subordinates", val), http.StatusOK)
 		// Enroll-check is its own group → not granted by subordinates.
 		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/subordinates/42/enroll-check", val), http.StatusForbidden)
+	})
+
+	t.Run("StatsGatedLikeAnyGroup", func(t *testing.T) {
+		t.Parallel()
+		val, store := mkService("tokens:ro")
+		app := privilegeApp(t, privilegeUsers(""), store)
+		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/stats/summary", val), http.StatusForbidden)
+	})
+	t.Run("StatsGrantAllowsRead", func(t *testing.T) {
+		t.Parallel()
+		val, store := mkService("stats:ro")
+		app := privilegeApp(t, privilegeUsers(""), store)
+		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/stats/summary", val), http.StatusOK)
 	})
 
 	t.Run("OpenBootstrapUnauthenticatedAllowed", func(t *testing.T) {

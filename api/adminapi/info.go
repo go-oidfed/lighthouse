@@ -41,6 +41,9 @@ type infoFeatureDeps struct {
 	// endpoint is enabled (whether the instance itself can issue trust
 	// marks), evaluated per request.
 	trustMarkEndpointEnabled func() bool
+	// statsEnabled reports whether the instance has a statistics storage
+	// backend (whether the /stats routes are mounted).
+	statsEnabled func() bool
 }
 
 // infoFeaturesFixedOrder lists every Feature value in the enum order of the
@@ -78,6 +81,7 @@ var infoFeaturesFixedOrder = []string{
 	"trust_mark_subjects",
 	"trust_mark_instances",
 	"eligibility_check",
+	"stats",
 	"users",
 	"auth:basic",
 	"auth:session_tokens",
@@ -157,6 +161,15 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 		return FeatureStateDisabled
 	},
 
+	// The statistics API is mounted iff the instance has a statistics storage
+	// backend.
+	"stats": func(d infoFeatureDeps) FeatureState {
+		if d.statsEnabled() {
+			return FeatureStateSupported
+		}
+		return FeatureStateDisabled
+	},
+
 	// User management, its authentication capabilities, and per-feature
 	// privileges are implemented on the v2 mount. Session tokens inherit
 	// their user's privileges; service tokens carry their own.
@@ -194,13 +207,15 @@ func (h *infoHandlers) get(c fiber.Ctx) error {
 }
 
 // registerInfo registers GET /info on the v2 mount (the v1 spec has no /info
-// path).
-func registerInfo(r fiber.Router, keyManagement KeyManagement, ctrl LighthouseController) {
+// path). statsEnabled reports whether the instance has a statistics storage
+// backend (whether the /stats routes are mounted).
+func registerInfo(r fiber.Router, keyManagement KeyManagement, ctrl LighthouseController, statsEnabled func() bool) {
 	r.Get(
 		"/info", (&infoHandlers{
 			deps: infoFeatureDeps{
 				keyManagement:            keyManagement,
 				trustMarkEndpointEnabled: ctrl.CanIssueTrustMarks,
+				statsEnabled:             statsEnabled,
 			},
 		}).get,
 	)

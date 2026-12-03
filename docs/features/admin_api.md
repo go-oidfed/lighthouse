@@ -201,6 +201,7 @@ and Basic users inherit their user's `users.privileges` (set via `users:rw`).
 | `federation_endpoints` | `/federation-endpoints` | — |
 | `auditlog` | `/auditlog` | — |
 | `tokens` | `/tokens` | — |
+| `stats` | `/stats` (read-only analytics) | — |
 
 `implies` means a grant of the broader privilege also satisfies the narrower
 group's checks (e.g. `kms:rw` allows `/keys` writes).

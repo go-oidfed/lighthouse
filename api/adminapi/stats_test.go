@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -491,4 +492,67 @@ func TestStatsAPIExport(t *testing.T) {
 			t.Fatalf("unexpected export body %s", string(body))
 		}
 	})
+}
+
+// TestStatsV2Mount verifies the stats API is mounted on the v2 admin API
+// (and documented): /api/admin/v2/stats/* resolves and GET /info reports the
+// stats feature when a statistics storage backend is configured.
+func TestStatsV2Mount(t *testing.T) {
+	t.Parallel()
+	store := newSubordinateTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	// Back the stats routes with the in-memory mock so no stats tables are
+	// needed.
+	backends.Stats = &mockStatsStorageBackend{
+		getSummaryFn:        func(time.Time, time.Time) (*istats.Summary, error) { return &istats.Summary{}, nil },
+		getTopEndpointsFn:   func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopUserAgentsFn:  func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopClientsFn:     func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopCountriesFn:   func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopQueryParamsFn: func(time.Time, time.Time, string, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTimeSeriesFn:     func(time.Time, time.Time, string, istats.Interval) ([]istats.TimeSeriesPoint, error) { return nil, nil },
+		getLatencyFn:        func(time.Time, time.Time, string) (*istats.LatencyStats, error) { return &istats.LatencyStats{}, nil },
+		getDailyStatsFn:     func(time.Time, time.Time) ([]istats.DailyStats, error) { return nil, nil },
+		exportCSVFn:         func(time.Time, time.Time, io.Writer) error { return nil },
+		exportJSONFn:        func(time.Time, time.Time, io.Writer) error { return nil },
+	}
+	km := KeyManagement{APIManagedPKs: store.DBPublicKeyStorage("api-managed")}
+	if err := km.APIManagedPKs.Load(); err != nil {
+		t.Fatalf("Failed to create public key table: %v", err)
+	}
+	app := fiber.New()
+	if err := Register(app, "", backends, nil, km, mockLighthouseController{}, &Options{}); err != nil {
+		t.Fatalf("failed to register admin API: %v", err)
+	}
+
+	// Open bootstrap: no users, so the v2 mount serves unauthenticated.
+	for _, path := range []string{
+		"/api/admin/v2/stats/summary",
+		"/api/admin/v2/stats/top/endpoints",
+		"/api/admin/v2/stats/top/user-agents",
+		"/api/admin/v2/stats/top/clients",
+		"/api/admin/v2/stats/top/countries",
+		"/api/admin/v2/stats/top/params",
+		"/api/admin/v2/stats/timeseries",
+		"/api/admin/v2/stats/latency",
+		"/api/admin/v2/stats/daily",
+		"/api/admin/v2/stats/export",
+	} {
+		resp, body := doRequest(t, app, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		requireStatus(t, resp, body, http.StatusOK)
+	}
+
+	// The stats feature reports supported (a stats backend is configured).
+	resp, body := doRequest(t, app, httptest.NewRequest(http.MethodGet, "/api/admin/v2/info", http.NoBody))
+	requireStatus(t, resp, body, http.StatusOK)
+	var info infoResponse
+	if err := json.Unmarshal(body, &info); err != nil {
+		t.Fatalf("parse /info: %v", err)
+	}
+	if got := info.Features["stats"]; got != string(FeatureStateSupported) {
+		t.Errorf("features[stats] = %q, want supported", got)
+	}
 }

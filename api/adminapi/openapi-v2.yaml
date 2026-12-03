@@ -102,6 +102,9 @@ paths:
           entity checker. Reported only when the implementation provides eligibility
           checking at all; when absent, clients MUST NOT use `eligibility_config` and the
           field is not supported.
+        - `stats`: `/api/admin/v2/stats` statistics and analytics endpoints;
+          only when a statistics storage backend is configured (statistics
+          collection enabled).
         - `users`: `/api/admin/v2/users`, `/api/admin/v2/users/{username}`:
           user CRUD and password management. Only when user management is
           enabled.
@@ -3517,6 +3520,345 @@ paths:
       description: Deletes an existing `TrustMarkType`.
     parameters:
       - $ref: '#/components/parameters/TrustMarkTypeIDParam'
+  /api/admin/v2/stats/summary:
+    get:
+      tags:
+        - Statistics
+      summary: Overall statistics for a time range
+      operationId: getStatsSummary
+      description: Defaults to the last 24 hours when `from`/`to` are omitted.
+      parameters:
+        - in: query
+          name: from
+          required: false
+          description: Start of the time range (RFC3339 or YYYY-MM-DD).
+          schema:
+            type: string
+        - in: query
+          name: to
+          required: false
+          description: End of the time range (RFC3339 or YYYY-MM-DD).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  summary:
+                    $ref: '#/components/schemas/StatsSummary'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/top/endpoints:
+    get:
+      tags:
+        - Statistics
+      summary: Top endpoints by request count
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - $ref: '#/components/parameters/StatsLimitParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  limit:
+                    type: integer
+                  endpoints:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTopEntry'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/top/user-agents:
+    get:
+      tags:
+        - Statistics
+      summary: Top user agents by request count
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - $ref: '#/components/parameters/StatsLimitParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  limit:
+                    type: integer
+                  user_agents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTopEntry'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/top/clients:
+    get:
+      tags:
+        - Statistics
+      summary: Top client IPs by request count
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - $ref: '#/components/parameters/StatsLimitParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  limit:
+                    type: integer
+                  clients:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTopEntry'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/top/countries:
+    get:
+      tags:
+        - Statistics
+      summary: Top countries by request count
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - $ref: '#/components/parameters/StatsLimitParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  limit:
+                    type: integer
+                  countries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTopEntry'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/top/params:
+    get:
+      tags:
+        - Statistics
+      summary: Top query parameters for an endpoint
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - $ref: '#/components/parameters/StatsLimitParam'
+        - in: query
+          name: endpoint
+          required: false
+          description: Restrict to one federation endpoint type (e.g. fetch).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  limit:
+                    type: integer
+                  endpoint:
+                    type: string
+                  params:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTopEntry'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/timeseries:
+    get:
+      tags:
+        - Statistics
+      summary: Request time series
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - in: query
+          name: endpoint
+          required: false
+          description: Restrict to one federation endpoint type.
+          schema:
+            type: string
+        - in: query
+          name: interval
+          required: false
+          description: Aggregation interval.
+          schema:
+            type: string
+            enum: [minute, hour, day, week]
+            default: hour
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  endpoint:
+                    type: string
+                  interval:
+                    type: string
+                  timeseries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsTimeSeriesPoint'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/latency:
+    get:
+      tags:
+        - Statistics
+      summary: Latency percentiles
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - in: query
+          name: endpoint
+          required: false
+          description: Restrict to one federation endpoint type.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  endpoint:
+                    type: string
+                  latency:
+                    $ref: '#/components/schemas/StatsLatency'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/daily:
+    get:
+      tags:
+        - Statistics
+      summary: Aggregated daily statistics
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  daily:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StatsDaily'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/export:
+    get:
+      tags:
+        - Statistics
+      summary: Export statistics (CSV or JSON)
+      parameters:
+        - $ref: '#/components/parameters/StatsFromParam'
+        - $ref: '#/components/parameters/StatsToParam'
+        - in: query
+          name: format
+          required: false
+          description: Export format.
+          schema:
+            type: string
+            enum: [csv, json]
+            default: csv
+      responses:
+        '200':
+          description: OK
+          content:
+            text/csv:
+              schema:
+                type: string
+              description: Attachment when format=csv.
+            application/json:
+              schema:
+                type: string
+              description: Attachment when format=json.
+        '500':
+          $ref: '#/components/responses/ServerError'
 components:
   schemas:
     AddTrustAnchor:
@@ -3811,6 +4153,7 @@ components:
         - trust_mark_subjects
         - trust_mark_instances
         - eligibility_check
+        - stats
         - users
         - auth:basic
         - auth:session_tokens
@@ -6029,6 +6372,123 @@ components:
             New serialized privilege list "name[:ro|rw],..."; empty clears the
             grants (back to full admin). Omit to leave unchanged. Requires the
             users:rw privilege.
+    StatsSummary:
+      type: object
+      properties:
+        total_requests:
+          type: integer
+        total_errors:
+          type: integer
+        error_rate:
+          type: number
+        avg_latency_ms:
+          type: number
+        p50_latency_ms:
+          type: integer
+        p95_latency_ms:
+          type: integer
+        p99_latency_ms:
+          type: integer
+        unique_clients:
+          type: integer
+        unique_user_agents:
+          type: integer
+        requests_by_status:
+          type: object
+          additionalProperties:
+            type: integer
+        requests_by_endpoint:
+          type: object
+          additionalProperties:
+            type: integer
+    StatsTopEntry:
+      type: object
+      properties:
+        value:
+          type: string
+        count:
+          type: integer
+    StatsTimeSeriesPoint:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        request_count:
+          type: integer
+        error_count:
+          type: integer
+        avg_latency_ms:
+          type: number
+    StatsLatency:
+      type: object
+      properties:
+        p50_ms:
+          type: integer
+        p75_ms:
+          type: integer
+        p90_ms:
+          type: integer
+        p95_ms:
+          type: integer
+        p99_ms:
+          type: integer
+        avg_ms:
+          type: number
+        min_ms:
+          type: integer
+        max_ms:
+          type: integer
+    StatsDaily:
+      type: object
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        date:
+          type: string
+          format: date
+        endpoint:
+          type: string
+        status_code:
+          type: integer
+        request_count:
+          type: integer
+        error_count:
+          type: integer
+        duration_p50_ms:
+          type: integer
+        duration_p95_ms:
+          type: integer
+        duration_p99_ms:
+          type: integer
+        duration_avg_ms:
+          type: integer
+        duration_min_ms:
+          type: integer
+        duration_max_ms:
+          type: integer
+        top_user_agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopEntry'
+        top_countries:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopEntry'
+        top_client_ips:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopEntry'
+        top_params:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatsTopEntry'
   responses:
     BadRequestError:
       content:
@@ -6087,6 +6547,30 @@ components:
                 error_description: resource already exists
       description: The request conflicts with existing data (e.g., duplicate claim name, or a conditional change whose expected_status does not match the current status).
   parameters:
+    StatsFromParam:
+      name: from
+      in: query
+      required: false
+      description: Start of the time range (RFC3339 or YYYY-MM-DD).
+      schema:
+        type: string
+    StatsToParam:
+      name: to
+      in: query
+      required: false
+      description: End of the time range (RFC3339 or YYYY-MM-DD).
+      schema:
+        type: string
+    StatsLimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of entries (1-100, default 10).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
     AuditMessageParam:
       name: X-Audit-Message
       in: header
@@ -6322,3 +6806,6 @@ tags:
   - name: Federation Endpoints
     summary: Manage federation endpoint paths and configuration.
     description: Manage federation endpoint paths and configuration.
+  - name: Statistics
+    summary: Query federation request statistics.
+    description: Query statistics and analytics on federation endpoint usage.

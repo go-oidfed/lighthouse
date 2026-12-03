@@ -170,10 +170,8 @@ func RegisterV1(
 	return registerAPI(r, v1Paths(), "openapi.yaml", serverURL, storages, fedEntity, keyManagement, ctrl, opts, true)
 }
 
-// RegisterV2 mounts the v2 admin API routes under the provided group. The v2
-// spec has no users or stats paths (users gets its own v2 spec in a later
-// iteration), so those are not mounted here, but authentication and actor
-// extraction still apply.
+// RegisterV2 mounts the v2 admin API routes under the provided group, then
+// registers GET /info (the v2 spec includes users and stats paths).
 func RegisterV2(
 	r fiber.Router, serverURL string, storages model.Backends, fedEntity oidfed.FederationEntity,
 	keyManagement KeyManagement, ctrl LighthouseController, opts *Options,
@@ -183,7 +181,7 @@ func RegisterV2(
 	); err != nil {
 		return err
 	}
-	registerInfo(r, keyManagement, ctrl)
+	registerInfo(r, keyManagement, ctrl, func() bool { return storages.Stats != nil })
 	return nil
 }
 
@@ -191,7 +189,8 @@ func RegisterV2(
 // the provided group. specYAMLFile names the embedded OpenAPI document served
 // at /openapi.yaml (and /openapi.json, /docs); paths carries the version's
 // renamed group bases. mountLegacyOnly controls the v1-only surfaces: the
-// users docs and the users/stats routes.
+// users docs and the users/stats routes (users, tokens, and stats are mounted
+// on both versions).
 func registerAPI(
 	r fiber.Router, paths routePaths, specYAMLFile, serverURL string,
 	storages model.Backends, fedEntity oidfed.FederationEntity,
@@ -336,12 +335,11 @@ func registerAPI(
 	if !mountLegacyOnly && storages.Tokens != nil {
 		registerTokens(r, storages.Tokens)
 	}
-	if mountLegacyOnly {
-		// Stats API (if stats storage is available)
-		if storages.Stats != nil {
-			statsAPI := NewStatsAPI(storages.Stats)
-			statsAPI.RegisterRoutes(r.Group("/stats"))
-		}
+	// Stats API (if stats storage is available) — mounted on both versions;
+	// the v2 spec documents /stats under /api/admin/v2.
+	if storages.Stats != nil {
+		statsAPI := NewStatsAPI(storages.Stats)
+		statsAPI.RegisterRoutes(r.Group("/stats"))
 	}
 	return nil
 }

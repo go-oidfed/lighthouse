@@ -157,6 +157,7 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 	}
 	for _, want := range []string{
 		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config", "enroll_check", "trust_mark_instances", "audit_log",
+		"stats",
 		"users", "auth:basic", "auth:session_tokens", "auth:service_tokens", "auth:actor_overwrite", "auth:privileges",
 	} {
 		if got := info.Features[want]; got != string(FeatureStateSupported) {

@@ -37,8 +37,10 @@ See [Statistics Configuration](../config/static/stats.md) for all options.
 
 ## REST API
 
-All statistics endpoints are under `/api/v1/admin/stats/` and require 
-authentication (same as other admin endpoints).
+All statistics endpoints are available under both `/api/v1/admin/stats/`
+(v1) and `/api/admin/v2/stats/` (v2), and require authentication (same as
+other admin endpoints). The v2 paths are documented in the v2 OpenAPI spec
+(and gated by the `stats` feature of `GET /info`).
 
 ### Common Query Parameters
 
