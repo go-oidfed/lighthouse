@@ -127,6 +127,8 @@ Manage admin users for API access. This functionality is available at a separate
 
 - **User CRUD** - Create, read, update, and delete admin users
 - **Password Management** - Set and update user passwords
+- **Privileges** - Assign per-feature access (`privileges`) to a user; see
+  [Privileges](#privileges-v2)
 
 !!! info "Authentication Behavior"
     The whole Admin API has the following authentication behavior for initial setup:
@@ -134,28 +136,84 @@ Manage admin users for API access. This functionality is available at a separate
     - **No users exist**: The API does not require authentication, allowing you to create the first admin user
     - **At least one user exists**: All API requests require HTTP Basic Authentication with valid credentials
 
-    The **v2** Admin API (`/api/admin/v2`) additionally accepts bearer tokens:
+The v2 Admin API (`/api/admin/v2`) additionally accepts bearer tokens and
+enforces per-feature privileges — see below.
 
-    - **Session tokens** — `POST /api/admin/v2/login` with Basic credentials
-      returns a session bearer token (lifetime `api.admin.session_ttl`,
-      default 8 h) for subsequent requests; `POST /logout` revokes it.
-    - **Service tokens** — created through `POST /api/admin/v2/tokens` for
-      automation; lifetime set at creation (`expires_at`, may be omitted for
-      unlimited); a token with `allow_actor_override: true` may replace its
-      actor with the `X-Actor` request header so a service acting for its own
-      operators records them in the audit log.
-    - All mutating requests are recorded in the audit log
-      (`GET /api/admin/v2/auditlog`) with an `auth_method`
-      (`basic|session|service|none|system`), the actor, and the credential
-      identity (`principal`).
+## Authentication (v2)
 
-    - **Privileges** — each route group is gated by a privilege with an
-      access mode (`ro` = read, `rw` = read+write). Service tokens carry their
-      own grants (set at creation, `tokens:rw`); session tokens and basic
-      users inherit their `users.privileges` (set via `users:rw`). A principal
-      with no explicit grants is a full admin. The caller's effective grants
-      are reported per group in `GET /info` (`privileges` object, absent for
-      anonymous requests).
+The v2 Admin API (`/api/admin/v2`) authenticates requests with **HTTP Basic
+or a bearer token** (session or service). v1 accepts HTTP Basic only.
+
+### Session tokens
+
+`POST /api/admin/v2/login` with Basic credentials (an admin user) returns a
+**session bearer token** for later requests. It has a fixed lifetime
+(`api.admin.session_ttl`, default `8h`) and is revoked by
+`POST /api/admin/v2/logout`. A session token is tied to its user: it stops
+working immediately when that user is disabled or deleted.
+
+### Service tokens
+
+`POST /api/admin/v2/tokens` creates a **service token** for automation. Its
+lifetime is set at creation (`expires_at`, may be omitted for unlimited), and
+the raw value is returned only once. Service tokens are independent of users.
+
+### Actor and principal
+
+Every mutating request is recorded in the admin audit log
+(`GET /api/admin/v2/auditlog`) with:
+
+- **`actor`** — the name the action is attributed to (see below).
+- **`principal`** — the *credential* that authenticated: the user's username,
+  or the service token's `name`. The principal is always recorded, so the
+  audit trail always shows *which credential spoke* even when the actor was
+  overridden.
+
+### Actor override (`X-Actor`)
+
+For a service token created with `allow_actor_override: true`, a request may
+set `X-Actor: <name>` to replace the token's actor. This is the delegation
+case where the operator directory lives in the calling service, not in
+LightHouse (e.g. a console holds one service token and attributes each call to
+one of its own users). The name is recorded **as-is, unvalidated** — LightHouse
+does not verify it — and the audit entry still records the token as
+`principal`. Without the header the token's own `actor` is used; session
+tokens and tokens without the flag ignore `X-Actor`. Minting a token with the
+flag requires the `tokens:rw` privilege.
+
+## Privileges (v2)
+
+Each gated route group requires a privilege with an access mode:
+`ro` (read; GET/HEAD) or `rw` (read + write; mutating methods). A principal
+with **no explicit grants is a full admin** (legacy behavior). Service tokens
+carry their own grants (set at creation, requires `tokens:rw`); session tokens
+and Basic users inherit their user's `users.privileges` (set via `users:rw`).
+
+| privilege | routes | implies |
+|---|---|---|
+| `users` | `/users` | — |
+| `keys` | `/keys`, `/entity-configuration/jwks` | — |
+| `kms` | `/kms…` | `keys` |
+| `subordinates` | `/subordinates…` | — |
+| `enroll_check` | `/subordinates/{id}/enroll-check` | `subordinates` |
+| `trust_marks` | `/trust-marks…` | — |
+| `trust_anchors` | `/trust-anchors` | — |
+| `federation_endpoints` | `/federation-endpoints` | — |
+| `auditlog` | `/auditlog` | — |
+| `tokens` | `/tokens` | — |
+
+`implies` means a grant of the broader privilege also satisfies the narrower
+group's checks (e.g. `kms:rw` allows `/keys` writes).
+
+## Capability reporting (`GET /info`)
+
+`GET /api/admin/v2/info` reports the software/API version, the state of every
+**feature** (`features` map: `supported` / `disabled` / absent = unsupported),
+and — for authenticated requests — the caller's effective **`privileges`
+object** (the highest mode each gated group grants, absent for anonymous
+requests). Clients use this to negotiate UI affordances rather than probing
+endpoints.
+
 
 ## Security Considerations
 

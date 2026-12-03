@@ -226,6 +226,25 @@ users and pass their identity in a custom header.
             actor_header: X-Authenticated-User
     ```
 
+### `session_ttl`
+<span class="badge badge-purple" title="Value Type">duration</span>
+<span class="badge badge-blue" title="Default Value">`8h`</span>
+<span class="badge badge-green" title="If this option is required or optional">optional</span>
+<span class="badge badge-cyan" title="Environment Variable">`LH_API_ADMIN_SESSION_TTL`</span>
+
+Lifetime of a session token issued by `POST /api/admin/v2/login`. After this
+the client must log in again (fixed TTL; there is no refresh in the current
+version). Service tokens are unaffected — their lifetime is set at creation.
+
+??? file "config.yaml"
+
+    ```yaml
+    api:
+        admin:
+            enabled: true
+            session_ttl: 8h
+    ```
+
 ### `password_hashing`
 <span class="badge badge-purple" title="Value Type">object / mapping</span>
 <span class="badge badge-green" title="If this option is required or optional">optional</span>
