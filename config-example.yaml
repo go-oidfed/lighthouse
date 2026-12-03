@@ -142,6 +142,10 @@ api:
     
     # HTTP header name for actor extraction (when actor_source includes header)
     # actor_header: "X-Actor"
+
+    # Lifetime of a session token issued by POST /login (v2 admin API). After
+    # this the client must log in again.
+    # session_ttl: 8h
     
     # Password hashing parameters (Argon2id)
     # These are secure defaults - only change if you understand the implications

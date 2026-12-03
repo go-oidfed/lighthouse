@@ -7,6 +7,7 @@ import (
 	"net"
 	neturl "net/url"
 	"strconv"
+	"time"
 
 	oidfed "github.com/go-oidfed/lib"
 	"github.com/gofiber/fiber/v3"
@@ -92,10 +93,21 @@ type Options struct {
 	// Actor holds configuration for actor extraction from requests.
 	// The actor is recorded in subordinate event history.
 	Actor ActorConfig
+	// SessionTTL is the lifetime of a session token issued by POST /login.
+	// Zero uses the default (8 hours). Not used when Tokens is nil.
+	SessionTTL time.Duration
 	// EnrollChecker, when set, is read lazily at each /enroll-check request
 	// and returns the entity checker the enroll endpoint is configured with
 	// (nil when none). Timeout/concurrency bounds live in the handler.
 	EnrollChecker func() EnrollChecker
+}
+
+// sessionTTL returns the configured session token lifetime (nil-safe).
+func (o *Options) sessionTTL() time.Duration {
+	if o == nil {
+		return 0
+	}
+	return o.SessionTTL
 }
 
 // trustMarkCacheInvalidator returns the configured trust mark cache invalidator (nil-safe).
@@ -235,29 +247,36 @@ func registerAPI(
 			},
 		)
 	}
-	// Optional authentication middleware for all admin routes
-	r.Use(authMiddleware(storages.Users))
-
-	// Actor extraction middleware (must come after auth middleware)
 	var actorCfg ActorConfig
 	if opts != nil {
 		actorCfg = opts.Actor
 	}
-	r.Use(actorMiddleware(actorCfg))
+
+	if mountLegacyOnly {
+		// v1: HTTP Basic plus plain actor extraction (unchanged).
+		r.Use(authMiddleware(storages.Users))
+		r.Use(actorMiddleware(actorCfg))
+	} else {
+		// v2: the audit middleware runs first so /login and /logout (mounted
+		// below, before authentication) are themselves audited. Auth accepts
+		// HTTP Basic or a session/service bearer token and sets the actor,
+		// principal and auth method directly (no separate actor middleware).
+		r.Use(auditMiddleware(storages.AuditLog))
+		if storages.Tokens != nil {
+			registerAuth(r, storages.Users, storages.Tokens, opts.sessionTTL())
+		}
+		r.Use(tokenAuthMiddleware(authDeps{
+			users:       storages.Users,
+			tokens:      storages.Tokens,
+			actorHeader: actorCfg.Header,
+		}))
+	}
 
 	// Subordinate event history is recorded only on v1 (its
 	// /subordinates/{id}/history endpoint reads those events); v2 uses the
 	// admin audit log instead. The flag rides the request context so the
 	// shared mutation handlers record events only for v1.
 	r.Use(subordinateEventsMiddleware(mountLegacyOnly))
-
-	// Admin audit log capture (records every mutation AFTER the handler).
-	// v2 only: v1 keeps the legacy subordinate event history instead.
-	// Registered before the audit-message check so even a rejected mutating
-	// attempt (400 for an over-length X-Audit-Message) is recorded.
-	if !mountLegacyOnly {
-		r.Use(auditMiddleware(storages.AuditLog))
-	}
 
 	// Audit message header intake (validates X-Audit-Message on mutations).
 	r.Use(auditMessageMiddleware())
@@ -304,12 +323,16 @@ func registerAPI(
 	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
 	// Federation Endpoints (dynamic endpoint management)
 	registerFederationEndpoints(r, storages.FederationEndpoints, ctrl)
-	// Users management and stats routes exist only in v1 (the v2 spec has no
-	// /users or /stats paths; users gets its own v2 spec in a later iteration).
+	// Users management is mounted on both API versions (v2 gained it for the
+	// login/operator flow). Stats routes stay v1-only.
+	if opts == nil || opts.UsersEnabled {
+		registerUsers(r, storages.Users)
+	}
+	// Service token management — v2 only, with a token store.
+	if !mountLegacyOnly && storages.Tokens != nil {
+		registerTokens(r, storages.Tokens)
+	}
 	if mountLegacyOnly {
-		if opts == nil || opts.UsersEnabled {
-			registerUsers(r, storages.Users)
-		}
 		// Stats API (if stats storage is available)
 		if storages.Stats != nil {
 			statsAPI := NewStatsAPI(storages.Stats)
@@ -329,7 +352,9 @@ func serveSpecAssets(r fiber.Router, yamlFile, serverURL string) error {
 	}
 	// Update servers section to point to this instance
 	openapiData := updateOpenAPIServers(openapiRaw, serverURL)
-	openapiData = ensureBasicAuthSecurity(openapiData)
+	// The v2 spec additionally advertises the session/service bearer schemes;
+	// v1 remains HTTP Basic only.
+	openapiData = ensureAuthSecurity(openapiData, yamlFile == "openapi-v2.yaml")
 	swaggerHTML, err := assets.ReadFile("swagger.html")
 	if err != nil {
 		return errors.Wrap(err, "adminapi: failed to read swagger.html")
@@ -410,9 +435,11 @@ func adaptServerURLPort(serverURL string, port int) string {
 	return u.String()
 }
 
-// ensureBasicAuthSecurity injects a HTTP Basic security scheme and a global security requirement
-// into the OpenAPI document, if not already present.
-func ensureBasicAuthSecurity(doc []byte) []byte {
+// ensureAuthSecurity injects the HTTP security schemes and a global security
+// requirement into the OpenAPI document, if not already present. Basic auth is
+// always advertised; when includeTokens is true the v2 session/service bearer
+// schemes are advertised as alternatives too.
+func ensureAuthSecurity(doc []byte, includeTokens bool) []byte {
 	var full map[string]any
 	if err := yaml.Unmarshal(doc, &full); err != nil {
 		return doc
@@ -434,9 +461,26 @@ func ensureBasicAuthSecurity(doc []byte) []byte {
 			"scheme": "basic",
 		}
 	}
-	// Set global security if absent
+	if includeTokens {
+		securitySchemes["sessionToken"] = map[string]any{
+			"type":   "http",
+			"scheme": "bearer",
+		}
+		securitySchemes["serviceToken"] = map[string]any{
+			"type":   "http",
+			"scheme": "bearer",
+		}
+	}
+	// Set global security if absent (a list of alternatives: any one scheme).
 	if _, exists := full["security"]; !exists {
-		full["security"] = []map[string]any{{"basicAuth": []any{}}}
+		security := []map[string]any{{"basicAuth": []any{}}}
+		if includeTokens {
+			security = append(security,
+				map[string]any{"sessionToken": []any{}},
+				map[string]any{"serviceToken": []any{}},
+			)
+		}
+		full["security"] = security
 	}
 	res, err := yaml.Marshal(full)
 	if err != nil {

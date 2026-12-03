@@ -1,0 +1,487 @@
+package adminapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+
+	"github.com/go-oidfed/lighthouse/storage"
+	"github.com/go-oidfed/lighthouse/storage/model"
+)
+
+// mockTokenStore implements model.TokenStore in memory for auth/token tests.
+type mockTokenStore struct {
+	known   map[[32]byte]*model.Token
+	byID    map[uint]*model.Token
+	nextID  uint
+	created []*model.Token
+}
+
+func newMockTokenStore() *mockTokenStore {
+	return &mockTokenStore{known: map[[32]byte]*model.Token{}, byID: map[uint]*model.Token{}}
+}
+
+func (s *mockTokenStore) Create(t *model.Token) error {
+	s.nextID++
+	t.ID = s.nextID
+	t.CreatedAt = time.Now()
+	if t.TokenHash != nil {
+		var key [32]byte
+		copy(key[:], t.TokenHash)
+		s.known[key] = t
+	}
+	s.byID[t.ID] = t
+	s.created = append(s.created, t)
+	return nil
+}
+
+func (s *mockTokenStore) GetByHash(hash []byte) (*model.Token, error) {
+	var key [32]byte
+	copy(key[:], hash)
+	t, ok := s.known[key]
+	if !ok {
+		return nil, model.NotFoundError("token not found")
+	}
+	return t, nil
+}
+
+func (s *mockTokenStore) Get(id uint) (*model.Token, error) {
+	t, ok := s.byID[id]
+	if !ok {
+		return nil, model.NotFoundError("token not found")
+	}
+	return t, nil
+}
+
+func (s *mockTokenStore) List(kind string) ([]model.Token, error) {
+	var out []model.Token
+	for _, t := range s.created {
+		if kind == "" || t.Kind == kind {
+			c := *t
+			c.TokenHash = nil
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (s *mockTokenStore) Revoke(id uint) error {
+	t, ok := s.byID[id]
+	if !ok {
+		return model.NotFoundError("token not found")
+	}
+	now := time.Now()
+	t.RevokedAt = &now
+	return nil
+}
+
+func (s *mockTokenStore) DeleteExpired() (int64, error) { return 0, nil }
+
+// addToken inserts a pre-built token and returns a hash-stripped copy.
+func (s *mockTokenStore) addToken(t *model.Token) *model.Token {
+	s.Create(t)
+	c := *t
+	c.TokenHash = nil
+	return &c
+}
+
+// v2AuthApp wires the v2 middleware order exactly like registerAPI: the audit
+// middleware first (so /login and /logout are audited), then /login+/logout,
+// then the token auth middleware, then probe + mutation routes.
+func v2AuthApp(t *testing.T, users model.UsersStore, tokens model.TokenStore) (*fiber.App, model.AdminEventStore) {
+	t.Helper()
+	if tokens == nil {
+		tokens = newMockTokenStore()
+	}
+	store, err := storage.NewStorage(storage.Config{Driver: storage.DriverSQLite, DSN: fmt.Sprintf("file:vt2-%s?mode=memory&cache=shared", t.Name())})
+	if err != nil {
+		t.Fatalf("create storage: %v", err)
+	}
+	audit := store.AuditLogStorage()
+
+	app := fiber.New()
+	app.Use(recover.New())
+	grp := app.Group("/api/admin/v2")
+	grp.Use(auditMiddleware(audit))
+	registerAuth(grp, users, tokens, 0)
+	grp.Use(tokenAuthMiddleware(authDeps{users: users, tokens: tokens, actorHeader: "X-Actor"}))
+	grp.Use(auditMessageMiddleware())
+	grp.Get("/whoami", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"actor":      GetActor(c),
+			"principal":  getPrincipal(c),
+			"authMethod": getAuthMethod(c),
+		})
+	})
+	grp.Post("/subordinates", func(c fiber.Ctx) error {
+		return c.SendStatus(http.StatusCreated)
+	})
+	registerUsers(grp, users)
+	registerTokens(grp, tokens)
+	registerAuditLog(grp, "/auditlog", audit)
+	return app, audit
+}
+
+func oneUserStore(username, password string) *mockUsersStore {
+	return &mockUsersStore{
+		CountFunc: func() (int64, error) { return 1, nil },
+		AuthenticateFunc: func(u, p string) (*model.User, error) {
+			if u == username && p == password {
+				return &model.User{Username: u, DisplayName: "Admin"}, nil
+			}
+			return nil, fmt.Errorf("bad credentials")
+		},
+		GetFunc: func(name string) (*model.User, error) {
+			if name == username {
+				return &model.User{Username: name}, nil
+			}
+			return nil, model.NotFoundError(name)
+		},
+		CreateFunc: func(u, p, dn string) (*model.User, error) {
+			return &model.User{Username: u}, nil
+		},
+	}
+}
+
+func noUsersStore() *mockUsersStore {
+	return &mockUsersStore{CountFunc: func() (int64, error) { return 0, nil }}
+}
+
+// doStatus runs req against app and asserts the status code, returning the body.
+func doStatus(t *testing.T, app *fiber.App, req *http.Request, expected int) []byte {
+	t.Helper()
+	resp, body := doRequest(t, app, req)
+	if resp.StatusCode != expected {
+		t.Fatalf("%s %s: status %d, want %d. Body: %s", req.Method, req.URL.Path, resp.StatusCode, expected, fmtBody(body))
+	}
+	return body
+}
+
+func bearerReq(t *testing.T, method, path, value string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(method, path, http.NoBody)
+	if value != "" {
+		req.Header.Set("Authorization", "Bearer "+value)
+	}
+	return req
+}
+
+// mkSessionToken builds a pre-authenticated session token for username.
+func mkSessionToken(t *testing.T, store *mockTokenStore, username string) string {
+	t.Helper()
+	value, hash, err := generateTokenValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.addToken(&model.Token{
+		Kind:          model.TokenKindSession,
+		Name:          username,
+		Actor:         username,
+		OwnerUsername: username,
+		TokenHash:     hash,
+	})
+	return value
+}
+
+// --- Test: token authentication + attribution ---
+
+func TestV2TokenAuthAndAttribution(t *testing.T) {
+	t.Parallel()
+
+	session := func(t *testing.T, store *mockTokenStore) string { return mkSessionToken(t, store, "alice") }
+	service := func(t *testing.T, store *mockTokenStore, name, actor string, override bool) string {
+		t.Helper()
+		v, h, err := generateTokenValue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.addToken(&model.Token{
+			Kind:               model.TokenKindService,
+			Name:               name,
+			Actor:              actor,
+			AllowActorOverride: override,
+			OwnerUsername:      "alice",
+			TokenHash:          h,
+		})
+		return v
+	}
+
+	t.Run("SessionAttribution", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		val := session(t, store)
+		app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+		body := doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", val), http.StatusOK)
+		var got map[string]any
+		_ = json.Unmarshal(body, &got)
+		if got["actor"] != "alice" || got["principal"] != "alice" {
+			t.Errorf("actor=%v principal=%v, want alice/alice", got["actor"], got["principal"])
+		}
+		if got["authMethod"] != model.AuthMethodSession {
+			t.Errorf("authMethod = %v, want %s", got["authMethod"], model.AuthMethodSession)
+		}
+	})
+
+	t.Run("ServiceTokenAndOverride", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		v, h, err := generateTokenValue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.addToken(&model.Token{
+			Kind: model.TokenKindService, Name: "operator-console", Actor: "console",
+			AllowActorOverride: true, OwnerUsername: "alice", TokenHash: h,
+		})
+		app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+
+		body := doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", v), http.StatusOK)
+		var got map[string]any
+		_ = json.Unmarshal(body, &got)
+		if got["actor"] != "console" || got["principal"] != "operator-console" {
+			t.Errorf("actor=%v principal=%v", got["actor"], got["principal"])
+		}
+		if got["authMethod"] != model.AuthMethodService {
+			t.Errorf("authMethod = %v, want %s", got["authMethod"], model.AuthMethodService)
+		}
+
+		req := bearerReq(t, "GET", "/api/admin/v2/whoami", v)
+		req.Header.Set("X-Actor", "carol")
+		body = doStatus(t, app, req, http.StatusOK)
+		_ = json.Unmarshal(body, &got)
+		if got["actor"] != "carol" {
+			t.Errorf("overridden actor=%v, want carol", got["actor"])
+		}
+		if got["principal"] != "operator-console" {
+			t.Errorf("principal must stay the token, got %v", got["principal"])
+		}
+	})
+
+	t.Run("OverrideIgnoredWithoutFlag", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		val := service(t, store, "backup", "backup", false)
+		app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+		req := bearerReq(t, "GET", "/api/admin/v2/whoami", val)
+		req.Header.Set("X-Actor", "mallory")
+		body := doStatus(t, app, req, http.StatusOK)
+		var got map[string]any
+		_ = json.Unmarshal(body, &got)
+		if got["actor"] != "backup" {
+			t.Errorf("actor=%v, want backup (header ignored)", got["actor"])
+		}
+	})
+
+	t.Run("UnknownTokenRejected", func(t *testing.T) {
+		t.Parallel()
+		app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), newMockTokenStore())
+		req := bearerReq(t, "GET", "/api/admin/v2/whoami", "definitely-not-a-token")
+		_ = doStatus(t, app, req, http.StatusUnauthorized)
+	})
+
+	t.Run("BasicStillWorks", func(t *testing.T) {
+		t.Parallel()
+		app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), newMockTokenStore())
+		req := httptest.NewRequest("GET", "/api/admin/v2/whoami", http.NoBody)
+		req.Header.Set("Authorization", basicAuthHeader("alice", "pw"))
+		body := doStatus(t, app, req, http.StatusOK)
+		var got map[string]any
+		_ = json.Unmarshal(body, &got)
+		if got["actor"] != "alice" || got["authMethod"] != model.AuthMethodBasic {
+			t.Errorf("basic: actor=%v method=%v", got["actor"], got["authMethod"])
+		}
+	})
+
+	t.Run("OpenWithNoUsers", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		val := session(t, store)
+		app, _ := v2AuthApp(t, noUsersStore(), store)
+		_ = doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", ""), http.StatusOK)
+		body := doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", val), http.StatusOK)
+		var got map[string]any
+		_ = json.Unmarshal(body, &got)
+		if got["principal"] != "alice" {
+			t.Errorf("principal=%v, want alice", got["principal"])
+		}
+	})
+}
+
+// --- Test: login / logout ---
+
+func TestV2LoginThenLogout(t *testing.T) {
+	t.Parallel()
+	users := oneUserStore("alice", "pw")
+	store := newMockTokenStore()
+	app, _ := v2AuthApp(t, users, store)
+
+	login := func(pw string) (*http.Response, []byte) {
+		req := httptest.NewRequest("POST", "/api/admin/v2/login", http.NoBody)
+		req.Header.Set("Authorization", basicAuthHeader("alice", pw))
+		return doRequest(t, app, req)
+	}
+
+	// Correct login returns a session token that authenticates.
+	resp, body := login("pw")
+	requireStatus(t, resp, body, http.StatusOK)
+	var got struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+		Actor       string `json:"actor"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse login: %v", err)
+	}
+	if got.TokenType != "Bearer" || got.Actor != "alice" || got.AccessToken == "" {
+		t.Errorf("login response = %+v", got)
+	}
+	wb := doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", got.AccessToken), http.StatusOK)
+	var who map[string]any
+	_ = json.Unmarshal(wb, &who)
+	if who["authMethod"] != model.AuthMethodSession {
+		t.Errorf("after login authMethod = %v, want session", who["authMethod"])
+	}
+
+	// Wrong password is rejected.
+	resp, body = login("wrong")
+	assertStatus(t, resp, body, http.StatusUnauthorized)
+
+	// Logout with the session token; it no longer authenticates.
+	logout := httptest.NewRequest("POST", "/api/admin/v2/logout", http.NoBody)
+	logout.Header.Set("Authorization", "Bearer "+got.AccessToken)
+	resp, body = doRequest(t, app, logout)
+	requireStatus(t, resp, body, http.StatusNoContent)
+	_ = doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", got.AccessToken), http.StatusUnauthorized)
+}
+
+func TestLoginFailureLimiter(t *testing.T) {
+	t.Parallel()
+	l := newLoginFailureLimiter(3, time.Minute)
+	for i := 0; i < 3; i++ {
+		l.recordFailure("1.2.3.4")
+	}
+	if _, blocked := l.blocked("1.2.3.4"); !blocked {
+		t.Fatal("expected a block after max failures")
+	}
+	l.clear("1.2.3.4")
+	if _, blocked := l.blocked("1.2.3.4"); blocked {
+		t.Fatal("expected clear after success")
+	}
+}
+
+// --- Test: service token CRUD ---
+
+func TestV2ServiceTokenCRUD(t *testing.T) {
+	t.Parallel()
+	store := newMockTokenStore()
+	sessionValue := mkSessionToken(t, store, "alice")
+	app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+	auth := func(req *http.Request) *http.Request {
+		req.Header.Set("Authorization", "Bearer "+sessionValue)
+		return req
+	}
+
+	// Create.
+	create := httptest.NewRequest("POST", "/api/admin/v2/tokens/", bytes.NewBufferString(
+		`{"name":"operator-console","allow_actor_override":true}`,
+	))
+	create.Header.Set("Content-Type", "application/json")
+	body := doStatus(t, app, auth(create), http.StatusCreated)
+	var created map[string]any
+	_ = json.Unmarshal(body, &created)
+	if created["name"] != "operator-console" || created["allow_actor_override"] != true {
+		t.Errorf("created = %+v", created)
+	}
+	raw, _ := created["access_token"].(string)
+	if raw == "" {
+		t.Fatal("creation did not return a raw token value")
+	}
+
+	// List defaults to service tokens only.
+	body = doStatus(t, app, auth(httptest.NewRequest("GET", "/api/admin/v2/tokens/", http.NoBody)), http.StatusOK)
+	var list []map[string]any
+	_ = json.Unmarshal(body, &list)
+	if len(list) != 1 || list[0]["kind"] != model.TokenKindService {
+		t.Errorf("list = %+v, want the one service token", list)
+	}
+
+	// The raw value authenticates.
+	doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", raw), http.StatusOK)
+
+	// Revoke, then the token no longer authenticates.
+	id := fmt.Sprintf("%v", created["id"])
+	body = doStatus(t, app, auth(httptest.NewRequest("DELETE", "/api/admin/v2/tokens/"+id, http.NoBody)), http.StatusNoContent)
+	_ = body
+	doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", raw), http.StatusUnauthorized)
+}
+
+// --- Test: audit attribution ---
+
+func TestV2TokenAuditAttribution(t *testing.T) {
+	t.Parallel()
+	store := newMockTokenStore()
+	sessionValue := mkSessionToken(t, store, "alice")
+	svc, _, err := generateTokenValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hashTokenValue(svc)
+	store.addToken(&model.Token{
+		Kind: model.TokenKindService, Name: "console", Actor: "console",
+		AllowActorOverride: true, OwnerUsername: "alice", TokenHash: h,
+	})
+	app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+
+	mutate := func(auth, actor string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/admin/v2/subordinates", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+auth)
+		if actor != "" {
+			req.Header.Set("X-Actor", actor)
+		}
+		resp, body := doRequest(t, app, req)
+		requireStatus(t, resp, body, http.StatusCreated)
+	}
+	entries := func() []model.AdminEvent {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/admin/v2/auditlog", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+sessionValue)
+		body := doStatus(t, app, req, http.StatusOK)
+		var got auditListResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("parse audit log: %v", err)
+		}
+		return got.Events
+	}
+
+	mutate(sessionValue, "")
+	evs := entries()
+	if len(evs) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(evs))
+	}
+	if evs[0].AuthMethod != model.AuthMethodSession || evs[0].Actor != "alice" || evs[0].Principal != "alice" {
+		t.Errorf("session entry = %+v", evs[0])
+	}
+
+	mutate(svc, "carol")
+	evs = entries()
+	if len(evs) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(evs))
+	}
+	if evs[0].AuthMethod != model.AuthMethodService {
+		t.Errorf("service auth_method = %q", evs[0].AuthMethod)
+	}
+	if evs[0].Actor != "carol" {
+		t.Errorf("service actor = %q, want the overridden carol", evs[0].Actor)
+	}
+	if evs[0].Principal != "console" {
+		t.Errorf("service principal = %q, want the token name", evs[0].Principal)
+	}
+}

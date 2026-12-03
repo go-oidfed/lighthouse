@@ -37,6 +37,12 @@ const (
 	// AuthMethodBasic is used when the request was authenticated with basic
 	// auth (an admin user).
 	AuthMethodBasic = "basic"
+	// AuthMethodSession is used when the request was authenticated with a
+	// session token (issued by POST /login to a registered user).
+	AuthMethodSession = "session"
+	// AuthMethodService is used when the request was authenticated with a
+	// service token.
+	AuthMethodService = "service"
 	// AuthMethodNone is used when the request carried no admin authentication.
 	AuthMethodNone = "none"
 	// AuthMethodSystem is used for events written outside a request (e.g. the
@@ -64,6 +70,7 @@ type AdminEvent struct {
 	ResourceID   string          `gorm:"size:255;index:idx_audit_resource,priority:2" json:"resource_id,omitempty"`
 	Actor        string          `gorm:"size:255;index" json:"actor,omitempty"`
 	AuthMethod   string          `gorm:"size:32" json:"auth_method"`
+	Principal    string          `gorm:"size:255;index" json:"principal,omitempty"`
 	Message      string          `gorm:"size:1000" json:"message,omitempty"`
 	Outcome      string          `gorm:"size:16" json:"outcome"`
 	HTTPMethod   string          `gorm:"size:16" json:"http_method"`

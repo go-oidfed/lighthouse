@@ -243,6 +243,7 @@ func (s *Storage) backendsWithDB(db *gorm.DB, withTransaction bool, jtiType JTIS
 			db:     db,
 			params: s.userParams,
 		},
+		Tokens: &TokenStorage{db: db},
 		PKStorages: func(typeID string) public.PublicKeyStorage {
 			return NewDBPublicKeyStorage(db, typeID)
 		},

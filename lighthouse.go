@@ -498,6 +498,7 @@ func initAdminAPI(
 				Header: admin.ActorHeader,
 				Source: adminapi.ActorSource(admin.ActorSource),
 			},
+			SessionTTL: admin.SessionTTL,
 			EnrollChecker: func() adminapi.EnrollChecker {
 				return entity.enrollChecker
 			},
@@ -897,6 +898,9 @@ type AdminAPIOptions struct {
 	// JWKS-sync hooks after authority-hint mutations so changes take effect at
 	// runtime without a restart.
 	JWKSUpdateHookApplier func() error
+	// SessionTTL is the lifetime of a session token issued by POST /login.
+	// Zero uses the default (8 hours).
+	SessionTTL time.Duration
 }
 
 // toVersionModes converts a list of admin API version names (each "v1" or

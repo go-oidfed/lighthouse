@@ -139,6 +139,7 @@ func initLighthouse(c *config.Config, backs model.Backends, statsConfig stats.Co
 			ActorSource:  c.API.Admin.ActorSource,
 			CORS:         c.API.Admin.CORS,
 			TLS:          c.API.Admin.TLS,
+			SessionTTL:   c.API.Admin.SessionTTL,
 		},
 		statsConfig,
 	)

@@ -107,3 +107,36 @@ func GetActor(c fiber.Ctx) string {
 func SetAuthUsername(c fiber.Ctx, username string) {
 	c.Locals(localsKeyAuthUsername, username)
 }
+
+const (
+	// localsKeyPrincipal is the key used to store the authenticated credential
+	// identity (Basic username, session user, or service token name) in
+	// Fiber's Locals. It is distinct from the actor, which a service token may
+	// override via X-Actor.
+	localsKeyPrincipal = "principal"
+	// localsKeyAuthMethod is the key used to store the authentication method
+	// (basic|session|service) in Fiber's Locals.
+	localsKeyAuthMethod = "auth_method"
+)
+
+// setAuthMethod stores the request's authentication method for the audit log.
+func setAuthMethod(c fiber.Ctx, method string) {
+	c.Locals(localsKeyAuthMethod, method)
+}
+
+// getAuthMethod retrieves the request's authentication method, or "" when the
+// request was not authenticated (e.g. the open bootstrap, or /login).
+func getAuthMethod(c fiber.Ctx) string {
+	if m, ok := c.Locals(localsKeyAuthMethod).(string); ok {
+		return m
+	}
+	return ""
+}
+
+// getPrincipal retrieves the authenticated credential identity, or "".
+func getPrincipal(c fiber.Ctx) string {
+	if p, ok := c.Locals(localsKeyPrincipal).(string); ok {
+		return p
+	}
+	return ""
+}

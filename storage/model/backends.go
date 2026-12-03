@@ -43,6 +43,7 @@ type Backends struct {
 	FederationEndpoints FederationEndpointStore
 	KV                  KeyValueStore
 	Users               UsersStore
+	Tokens              TokenStore
 	PKStorages          func(string) public.PublicKeyStorage
 	Stats               StatsStorageBackend
 	JTI                 JTIStorageBackend

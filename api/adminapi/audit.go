@@ -28,14 +28,19 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 		}
 
 		requestID := c.Get("X-Request-ID")
-		actor := GetActor(c)
-		authMethod := model.AuthMethodNone
-		if getAuthUsername(c) != "" {
-			authMethod = model.AuthMethodBasic
-		}
 		message, _ := GetAuditMessage(c)
 
 		err := c.Next()
+
+		// The actor, principal and auth method are read after the chain ran:
+		// the v2 auth middleware executes inside c.Next and sets them before
+		// any handler.
+		actor := GetActor(c)
+		principal := getPrincipal(c)
+		authMethod := getAuthMethod(c)
+		if authMethod == "" {
+			authMethod = model.AuthMethodNone
+		}
 
 		status := c.Response().StatusCode()
 		if err != nil {
@@ -79,6 +84,7 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 			ResourceID:   resourceID,
 			Actor:        actor,
 			AuthMethod:   authMethod,
+			Principal:    principal,
 			Message:      message,
 			Outcome:      model.LogOutcome(status),
 			HTTPMethod:   method,

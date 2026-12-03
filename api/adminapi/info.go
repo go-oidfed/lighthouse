@@ -75,6 +75,11 @@ var infoFeaturesFixedOrder = []string{
 	"trust_mark_instances",
 	"eligibility_check",
 	"users",
+	"auth:basic",
+	"auth:session_tokens",
+	"auth:service_tokens",
+	"auth:actor_overwrite",
+	"auth:privileges",
 }
 
 // supportedState reports a feature as supported regardless of configuration.
@@ -147,6 +152,16 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 		}
 		return FeatureStateDisabled
 	},
+
+	// User management and its authentication capabilities are mounted on the
+	// v2 mount; each reports the mechanisms this software version implements.
+	// auth:privileges is deliberately absent from the map: the privileges
+	// model is not implemented yet, so a client MUST treat it as unsupported.
+	"users":                supportedState,
+	"auth:basic":           supportedState,
+	"auth:session_tokens":  supportedState,
+	"auth:service_tokens":  supportedState,
+	"auth:actor_overwrite": supportedState,
 }
 
 // infoHandlers serves GET /info.

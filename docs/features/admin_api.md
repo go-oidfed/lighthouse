@@ -133,7 +133,22 @@ Manage admin users for API access. This functionality is available at a separate
     
     - **No users exist**: The API does not require authentication, allowing you to create the first admin user
     - **At least one user exists**: All API requests require HTTP Basic Authentication with valid credentials
-    
+
+    The **v2** Admin API (`/api/admin/v2`) additionally accepts bearer tokens:
+
+    - **Session tokens** — `POST /api/admin/v2/login` with Basic credentials
+      returns a session bearer token (lifetime `api.admin.session_ttl`,
+      default 8 h) for subsequent requests; `POST /logout` revokes it.
+    - **Service tokens** — created through `POST /api/admin/v2/tokens` for
+      automation; lifetime set at creation (`expires_at`, may be omitted for
+      unlimited); a token with `allow_actor_override: true` may replace its
+      actor with the `X-Actor` request header so a service acting for its own
+      operators records them in the audit log.
+    - All mutating requests are recorded in the audit log
+      (`GET /api/admin/v2/auditlog`) with an `auth_method`
+      (`basic|session|service|none|system`), the actor, and the credential
+      identity (`principal`).
+
 ## Security Considerations
 
 !!! warning "Production Deployments"

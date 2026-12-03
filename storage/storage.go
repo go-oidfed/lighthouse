@@ -43,6 +43,7 @@ var models = []any{
 	&model.SubordinateAdditionalClaim{},
 	&model.EntityConfigurationAdditionalClaim{},
 	&model.User{},
+	&model.Token{},
 	&model.JTIUsed{},
 	&model.TrustAnchor{},
 	&model.FederationEndpoint{},

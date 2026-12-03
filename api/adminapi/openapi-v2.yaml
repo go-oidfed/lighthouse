@@ -102,9 +102,25 @@ paths:
           entity checker. Reported only when the implementation provides eligibility
           checking at all; when absent, clients MUST NOT use `eligibility_config` and the
           field is not supported.
-        - `users`: the user management API (separate users spec); only when user management
-          is mounted, and when users are stored, admin requests require HTTP basic
-          authentication.
+        - `users`: `/api/admin/v2/users`, `/api/admin/v2/users/{username}`:
+          user CRUD and password management. Only when user management is
+          enabled.
+        - `auth:basic`: HTTP basic authentication for admin API requests, used
+          when users are stored.
+        - `auth:session_tokens`: `POST /api/admin/v2/login`,
+          `POST /api/admin/v2/logout`. Session tokens have the lifetime
+          `api.admin.session_ttl`.
+        - `auth:service_tokens`: `/api/admin/v2/tokens` service token
+          management (create, list, get, revoke). Service tokens may be
+          unlimited or expire at a set time.
+        - `auth:actor_overwrite`: a service token with
+          `allow_actor_override` may set the `X-Actor` request header to act
+          on behalf of a different actor; the override is recorded unvalidated
+          in the audit log.
+        - `auth:privileges`: per-feature access privileges (grant/revoke admin
+          capabilities). Not implemented in this software version; reported as
+          unsupported until the privileges model ships (currently absent from
+          the response map).
       operationId: getInfo
       responses:
         '200':
@@ -115,6 +131,365 @@ paths:
           description: Successfully returned the instance information.
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/admin/v2/login:
+    post:
+      tags:
+        - Authentication
+      summary: Log in with a password and get a session token
+      description: >-
+        Authenticate with HTTP Basic (an admin user's password) and receive a
+        session bearer token for later requests. Session tokens expire after
+        `api.admin.session_ttl` and are revoked by POST /logout.
+      security: []
+      responses:
+        '200':
+          description: Successfully authenticated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                    description: The session token, shown only here.
+                  token_type:
+                    type: string
+                    enum: [Bearer]
+                  expires_in:
+                    type: integer
+                    description: Session lifetime in seconds.
+                  actor:
+                    type: string
+        '401':
+          $ref: '#/components/responses/ServerError'
+        '429':
+          description: Too many failed login attempts; retry after Retry-After.
+  /api/admin/v2/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Revoke the presented session token
+      description: Revokes the session token sent as a bearer token.
+      security: []
+      responses:
+        '204':
+          description: Revoked.
+        '401':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/users/:
+    get:
+      tags:
+        - Users
+      summary: List users
+      description: Lists all admin users.
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+        - Users
+      summary: Create user
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/users/{username}:
+    get:
+      tags:
+        - Users
+      summary: Get user by username
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    put:
+      tags:
+        - Users
+      summary: Update user by username
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags:
+        - Users
+      summary: Delete user by username
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: username
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: No Content
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/admin/v2/tokens/:
+    post:
+      tags:
+        - Tokens
+      summary: Create a service token
+      description: >-
+        Creates a service token for automation. The raw token value is returned
+        only here. `expires_at` may be omitted for an unlimited token.
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: Credential label (also the audit principal).
+                actor:
+                  type: string
+                  description: Attribution name; defaults to the creator.
+                allow_actor_override:
+                  type: boolean
+                  description: Honour X-Actor to replace the actor per request.
+                expires_at:
+                  type: string
+                  format: date-time
+                  description: Optional expiry (RFC3339); omitted = unlimited.
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  actor:
+                    type: string
+                  allow_actor_override:
+                    type: boolean
+                  created_at:
+                    type: string
+                    format: date-time
+                  expires_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+    get:
+      tags:
+        - Tokens
+      summary: List tokens
+      description: Lists tokens (never the raw values). Defaults to service tokens.
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - name: kind
+          in: query
+          description: "Filter by kind: service (default) or session."
+          schema:
+            type: string
+            enum: [service, session]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    kind:
+                      type: string
+                      enum: [service, session]
+                    name:
+                      type: string
+                    actor:
+                      type: string
+                    allow_actor_override:
+                      type: boolean
+                    owner_username:
+                      type: string
+                    created_at:
+                      type: string
+                      format: date-time
+                    expires_at:
+                      type: string
+                      format: date-time
+                    revoked_at:
+                      type: string
+                      format: date-time
+  /api/admin/v2/tokens/{id}:
+    get:
+      tags:
+        - Tokens
+      summary: Get one token
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Token id.
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  kind:
+                    type: string
+                    enum: [service, session]
+                  name:
+                    type: string
+                  actor:
+                    type: string
+                  allow_actor_override:
+                    type: boolean
+                  owner_username:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  expires_at:
+                    type: string
+                    format: date-time
+                  revoked_at:
+                    type: string
+                    format: date-time
+        '404':
+          $ref: '#/components/responses/BadRequestError'
+    delete:
+      tags:
+        - Tokens
+      summary: Revoke a token
+      security:
+        - basicAuth: []
+        - sessionToken: []
+        - serviceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Token id.
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Revoked.
+        '404':
+          $ref: '#/components/responses/BadRequestError'
   /api/admin/v2/auditlog:
     get:
       tags:
@@ -165,6 +540,8 @@ paths:
             type: string
             enum:
               - basic
+              - session
+              - service
               - none
               - system
         - name: outcome
@@ -3422,6 +3799,11 @@ components:
         - trust_mark_instances
         - eligibility_check
         - users
+        - auth:basic
+        - auth:session_tokens
+        - auth:service_tokens
+        - auth:actor_overwrite
+        - auth:privileges
       description: >-
         An API feature an instance may support; see the `GET /info` endpoint
         description for the routes each feature covers and for the meanings of
@@ -4571,9 +4953,11 @@ components:
           type: string
           enum:
             - basic
+            - session
+            - service
             - none
             - system
-          description: How the request was authenticated (basic auth, no auth configured, or an internal/system action).
+          description: How the request was authenticated (basic auth, session token, service token, no auth configured, or an internal/system action).
         message:
           type: [string, "null"]
           description: Optional message from the X-Audit-Message request header (at most 1000 characters).
@@ -5575,6 +5959,42 @@ components:
             - $ref: '#/components/schemas/MetadataPolicy'
             - type: "null"
           description: General metadata policies; null clears them.
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        display_name:
+          type: string
+        disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CreateUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+        display_name:
+          type: string
+    UpdateUserRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+        password:
+          type: string
+        disabled:
+          type: boolean
   responses:
     BadRequestError:
       content:
@@ -5786,6 +6206,21 @@ components:
         uuid:
           summary: UUID
           value: f4b493bc-a5af-11f0-99ee-a71e7c554cad
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP basic authentication with an admin user's credentials.
+    sessionToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: A bearer token obtained from POST /api/admin/v2/login.
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: A service token created via POST /api/admin/v2/tokens.
 tags:
   - name: Info
     summary: Instance version and supported API features.
@@ -5793,6 +6228,15 @@ tags:
   - name: Audit Log
     summary: Query the admin audit log.
     description: Query the audit log of admin API mutations.
+  - name: Users
+    summary: Manage admin users.
+    description: Admin user CRUD and password management. Available when user management is enabled; optional (multi-instance admins may rely on service tokens instead).
+  - name: Authentication
+    summary: Log in and out with a password.
+    description: Exchange basic credentials for a session bearer token (POST /login) and revoke it (POST /logout).
+  - name: Tokens
+    summary: Manage service tokens for automation.
+    description: Create, list, get and revoke service bearer tokens.
   - name: Entity Configuration
     summary: The entity's own configuration document and its managed content.
     description: Endpoints related to the entity configuration document.

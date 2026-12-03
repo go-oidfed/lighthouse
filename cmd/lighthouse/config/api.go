@@ -1,6 +1,8 @@
 package config
 
 import (
+	"time"
+
 	"github.com/go-oidfed/lighthouse"
 	"github.com/go-oidfed/lighthouse/storage"
 )
@@ -69,6 +71,10 @@ type adminAPIConf struct {
 	// When enabled with a custom port, the admin API will serve HTTPS instead of HTTP.
 	// Env prefix: LH_API_ADMIN_TLS_
 	TLS lighthouse.TLSConf `yaml:"tls" envconfig:"TLS"`
+	// SessionTTL is the lifetime of a session token issued by POST /login to
+	// the v2 admin API. Zero means the default (8 hours).
+	// Env: LH_API_ADMIN_SESSION_TTL
+	SessionTTL time.Duration `yaml:"session_ttl" envconfig:"SESSION_TTL"`
 }
 
 var defaultAPIConf = apiConf{
@@ -100,5 +106,6 @@ var defaultAPIConf = apiConf{
 			Cert:         "",
 			Key:          "",
 		},
+		SessionTTL: 8 * time.Hour,
 	},
 }

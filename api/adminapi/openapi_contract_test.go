@@ -593,3 +593,79 @@ func TestOpenAPIV2TrustMarkInstances(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAPIV2UsersAndSecuritySchemes locks that the user-management routes
+// are merged into the v2 spec and that every security scheme referenced in a
+// path operation is actually declared (the v2 auth schemes are basicAuth,
+// sessionToken and serviceToken; leaving them undeclared is a dangling-ref
+// bug).
+func TestOpenAPIV2UsersAndSecuritySchemes(t *testing.T) {
+	raw, err := assets.ReadFile("openapi-v2.yaml")
+	if err != nil {
+		t.Fatalf("failed to read openapi-v2.yaml: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to parse openapi-v2.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	components, _ := doc["components"].(map[string]any)
+	schemes, _ := components["securitySchemes"].(map[string]any)
+
+	// The user routes must be in the v2 spec (not a separate document).
+	for _, p := range []string{
+		"/api/admin/v2/users/",
+		"/api/admin/v2/users/{username}",
+	} {
+		if _, ok := paths[p]; !ok {
+			t.Errorf("v2 spec missing user path %s (users must be merged into the v2 spec)", p)
+		}
+	}
+	// User mgmt must be optional: the users feature plus the classic auth.
+	for _, p := range []string{"/api/admin/v2/users/", "/api/admin/v2/users/{username}"} {
+		for _, method := range []string{"get", "post", "put", "delete"} {
+			op := pathOp(paths, p, method)
+			if op == nil {
+				continue // not every method on every path; only check declared ones
+			}
+			sec, _ := op["security"].([]any)
+			if len(sec) == 0 {
+				t.Errorf("%s %s must declare security", p, method)
+			}
+		}
+	}
+
+	// Every security scheme name referenced by any operation must resolve.
+	docSchemes := map[string]bool{}
+	for name := range schemes {
+		docSchemes[name] = true
+	}
+	referenced := map[string]bool{}
+	for _, path := range paths {
+		pmap, _ := path.(map[string]any)
+		for _, method := range pmap {
+			op, _ := method.(map[string]any)
+			secs, _ := op["security"].([]any)
+			for _, sec := range secs {
+				secMap, _ := sec.(map[string]any)
+				for name := range secMap {
+					referenced[name] = true
+				}
+			}
+		}
+	}
+	if len(referenced) == 0 {
+		t.Fatal("expected at least one security scheme reference in the v2 spec")
+	}
+	// The required auth schemes must be declared and referenced.
+	for _, want := range []string{"basicAuth", "sessionToken", "serviceToken"} {
+		if _, ok := docSchemes[want]; !ok {
+			t.Errorf("v2 spec must declare security scheme %q", want)
+		}
+	}
+	for name := range referenced {
+		if !docSchemes[name] {
+			t.Errorf("v2 spec references security scheme %q that is not declared", name)
+		}
+	}
+}
