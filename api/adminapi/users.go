@@ -53,6 +53,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 		DisplayName *string `json:"display_name"`
 		Password    *string `json:"password"`
 		Disabled    *bool   `json:"disabled"`
+		Privileges  *string `json:"privileges"`
 	}
 	g.Put(
 		"/:username", func(c fiber.Ctx) error {
@@ -61,8 +62,21 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
+			// Validate + canonicalize the privilege list before storing it.
+			var privCanonical *string
+			if req.Privileges != nil {
+				parsed, err := model.ParsePrivileges(*req.Privileges)
+				if err != nil {
+					return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+				}
+				ser, err := model.SerializePrivileges(parsed)
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+				}
+				privCanonical = &ser
+			}
 			before, _ := users.Get(username)
-			u, err := users.Update(username, req.DisplayName, req.Password, req.Disabled)
+			u, err := users.Update(username, req.DisplayName, req.Password, req.Disabled, privCanonical)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("user not found"))

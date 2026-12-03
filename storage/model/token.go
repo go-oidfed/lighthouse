@@ -36,6 +36,10 @@ type Token struct {
 	// UserID references the users row for session tokens; 0 for service
 	// tokens.
 	UserID uint `gorm:"index" json:"user_id,omitempty"`
+	// Privileges is the serialized privilege list ("name[:ro|rw],...") the
+	// token holds. Session tokens inherit their user's privileges at check
+	// time instead; empty means full admin (legacy).
+	Privileges string `gorm:"type:text" json:"privileges"`
 
 	// TokenHash is the SHA-256 of the raw token value; never exposed.
 	TokenHash []byte `gorm:"size:32;uniqueIndex" json:"-"`

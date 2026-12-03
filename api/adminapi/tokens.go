@@ -24,6 +24,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 			Actor              string     `json:"actor"`
 			AllowActorOverride bool       `json:"allow_actor_override"`
 			ExpiresAt          *time.Time `json:"expires_at"`
+			Privileges         *string    `json:"privileges"`
 		}
 		if err := c.Bind().Body(&req); err != nil {
 			return writeBadBody(c)
@@ -41,6 +42,18 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
 			return writeBadRequest(c, "expires_at must be in the future")
 		}
+		// Validate + canonicalize the token's privilege list.
+		var privileges string
+		if req.Privileges != nil {
+			parsed, err := model.ParsePrivileges(*req.Privileges)
+			if err != nil {
+				return writeBadRequest(c, err.Error())
+			}
+			privileges, err = model.SerializePrivileges(parsed)
+			if err != nil {
+				return writeServerError(c, err)
+			}
+		}
 
 		value, hash, err := generateTokenValue()
 		if err != nil {
@@ -54,6 +67,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 			OwnerUsername:      getPrincipal(c),
 			TokenHash:          hash,
 			ExpiresAt:          req.ExpiresAt,
+			Privileges:         privileges,
 		}
 		if err := tokens.Create(tok); err != nil {
 			return writeServerError(c, err)
@@ -67,6 +81,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 				"name":                 tok.Name,
 				"actor":                tok.Actor,
 				"allow_actor_override": tok.AllowActorOverride,
+				"privileges":           tok.Privileges,
 				"created_at":           tok.CreatedAt,
 				"expires_at":           tok.ExpiresAt,
 			},

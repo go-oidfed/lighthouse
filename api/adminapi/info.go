@@ -28,6 +28,10 @@ type infoResponse struct {
 	SoftwareVersion string            `json:"software_version"`
 	APIVersion      string            `json:"api_version"`
 	Features        map[string]string `json:"features"`
+	// Privileges is the caller's effective per-group access (absent for
+	// anonymous requests). Reports the highest mode (ro|rw) each gated group
+	// grants, including implication-derived grants.
+	Privileges map[string]string `json:"privileges,omitempty"`
 }
 
 // infoFeatureDeps carries the runtime pieces the feature state functions read.
@@ -153,15 +157,15 @@ var infoFeatureStates = map[string]func(infoFeatureDeps) FeatureState{
 		return FeatureStateDisabled
 	},
 
-	// User management and its authentication capabilities are mounted on the
-	// v2 mount; each reports the mechanisms this software version implements.
-	// auth:privileges is deliberately absent from the map: the privileges
-	// model is not implemented yet, so a client MUST treat it as unsupported.
+	// User management, its authentication capabilities, and per-feature
+	// privileges are implemented on the v2 mount. Session tokens inherit
+	// their user's privileges; service tokens carry their own.
 	"users":                supportedState,
 	"auth:basic":           supportedState,
 	"auth:session_tokens":  supportedState,
 	"auth:service_tokens":  supportedState,
 	"auth:actor_overwrite": supportedState,
+	"auth:privileges":      supportedState,
 }
 
 // infoHandlers serves GET /info.
@@ -176,13 +180,17 @@ func (h *infoHandlers) get(c fiber.Ctx) error {
 			features[f] = string(state(h.deps))
 		}
 	}
-	return c.JSON(
-		infoResponse{
-			SoftwareVersion: version.VERSION,
-			APIVersion:      apiVersionV2,
-			Features:        features,
-		},
-	)
+	resp := infoResponse{
+		SoftwareVersion: version.VERSION,
+		APIVersion:      apiVersionV2,
+		Features:        features,
+	}
+	// Report the caller's effective privileges when authenticated; absent for
+	// anonymous requests (the open no-users bootstrap).
+	if authed, _ := c.Locals(localsKeyAuthenticated).(bool); authed {
+		resp.Privileges = effectivePrivileges(principalPrivileges(c))
+	}
+	return c.JSON(resp)
 }
 
 // registerInfo registers GET /info on the v2 mount (the v1 spec has no /info

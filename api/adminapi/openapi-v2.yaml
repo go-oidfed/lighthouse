@@ -117,10 +117,12 @@ paths:
           `allow_actor_override` may set the `X-Actor` request header to act
           on behalf of a different actor; the override is recorded unvalidated
           in the audit log.
-        - `auth:privileges`: per-feature access privileges (grant/revoke admin
-          capabilities). Not implemented in this software version; reported as
-          unsupported until the privileges model ships (currently absent from
-          the response map).
+        - `auth:privileges`: per-feature access privileges. Each gated route
+          group reports the caller's highest grant (ro|rw) in the `privileges`
+          object of `GET /info`, applied per request: GET/HEAD need `ro`,
+          mutating methods need `rw`. `kms` implies `keys`; `enroll_check`
+          implies `subordinates`. A principal with no explicit grants is a
+          legacy full admin.
       operationId: getInfo
       responses:
         '200':
@@ -342,6 +344,11 @@ paths:
                 allow_actor_override:
                   type: boolean
                   description: Honour X-Actor to replace the actor per request.
+                privileges:
+                  type: string
+                  description: >-
+                    Serialized privilege list "name[:ro|rw],..."; empty means
+                    full admin (legacy). Requires the tokens:rw privilege.
                 expires_at:
                   type: string
                   format: date-time
@@ -366,6 +373,8 @@ paths:
                     type: string
                   allow_actor_override:
                     type: boolean
+                  privileges:
+                    type: string
                   created_at:
                     type: string
                     format: date-time
@@ -413,6 +422,8 @@ paths:
                       type: boolean
                     owner_username:
                       type: string
+                    privileges:
+                      type: string
                     created_at:
                       type: string
                       format: date-time
@@ -458,6 +469,8 @@ paths:
                   allow_actor_override:
                     type: boolean
                   owner_username:
+                    type: string
+                  privileges:
                     type: string
                   created_at:
                     type: string
@@ -3837,6 +3850,16 @@ components:
             client MUST treat a feature absent from this map as unsupported (an
             instance built against an older contract revision cannot know newer
             features).
+        privileges:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ro, rw]
+          description: >-
+            The caller's effective access per gated route group (the highest
+            mode, ro|rw, granted directly or through the implication table).
+            Absent for anonymous requests. A legacy full admin (no explicit
+            grants) reports rw for every group.
     InternalID:
       oneOf:
         - type: string
@@ -5970,6 +5993,11 @@ components:
           type: string
         disabled:
           type: boolean
+        privileges:
+          type: string
+          description: >-
+            The user's serialized privilege list "name[:ro|rw],...". Empty
+            means full admin (legacy).
         created_at:
           type: string
           format: date-time
@@ -5995,6 +6023,12 @@ components:
           type: string
         disabled:
           type: boolean
+        privileges:
+          type: string
+          description: >-
+            New serialized privilege list "name[:ro|rw],..."; empty clears the
+            grants (back to full admin). Omit to leave unchanged. Requires the
+            users:rw privilege.
   responses:
     BadRequestError:
       content:

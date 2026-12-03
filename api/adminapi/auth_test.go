@@ -17,7 +17,7 @@ type mockUsersStore struct {
 	ListFunc         func() ([]model.User, error)
 	GetFunc          func(username string) (*model.User, error)
 	CreateFunc       func(username, password, displayName string) (*model.User, error)
-	UpdateFunc       func(username string, displayName *string, newPassword *string, disabled *bool) (*model.User, error)
+	UpdateFunc       func(username string, displayName *string, newPassword *string, disabled *bool, privileges *string) (*model.User, error)
 	DeleteFunc       func(username string) error
 	AuthenticateFunc func(username, password string) (*model.User, error)
 }
@@ -50,9 +50,9 @@ func (m *mockUsersStore) Create(username, password, displayName string) (*model.
 	return nil, nil
 }
 
-func (m *mockUsersStore) Update(username string, displayName *string, newPassword *string, disabled *bool) (*model.User, error) {
+func (m *mockUsersStore) Update(username string, displayName *string, newPassword *string, disabled *bool, privileges *string) (*model.User, error) {
 	if m.UpdateFunc != nil {
-		return m.UpdateFunc(username, displayName, newPassword, disabled)
+		return m.UpdateFunc(username, displayName, newPassword, disabled, privileges)
 	}
 	return nil, nil
 }

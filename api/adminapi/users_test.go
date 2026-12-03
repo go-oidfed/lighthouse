@@ -338,7 +338,7 @@ func TestUpdateUser(t *testing.T) {
 	t.Run("Success_DisplayName", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			UpdateFunc: func(username string, displayName *string, _ *string, _ *bool) (*model.User, error) {
+			UpdateFunc: func(username string, displayName *string, _ *string, _ *bool, _ *string) (*model.User, error) {
 				dn := "Alice Updated"
 				if displayName != nil {
 					dn = *displayName
@@ -372,7 +372,7 @@ func TestUpdateUser(t *testing.T) {
 		t.Parallel()
 		updateCalled := false
 		store := &mockUsersStore{
-			UpdateFunc: func(username string, _ *string, newPassword *string, _ *bool) (*model.User, error) {
+			UpdateFunc: func(username string, _ *string, newPassword *string, _ *bool, _ *string) (*model.User, error) {
 				updateCalled = true
 				if newPassword == nil {
 					t.Error("Expected newPassword to be non-nil")
@@ -397,7 +397,7 @@ func TestUpdateUser(t *testing.T) {
 	t.Run("Success_Disabled", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			UpdateFunc: func(username string, _ *string, _ *string, disabled *bool) (*model.User, error) {
+			UpdateFunc: func(username string, _ *string, _ *string, disabled *bool, _ *string) (*model.User, error) {
 				if disabled == nil || !*disabled {
 					t.Error("Expected disabled to be true")
 				}
@@ -427,7 +427,7 @@ func TestUpdateUser(t *testing.T) {
 	t.Run("NotFound", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			UpdateFunc: func(_ string, _ *string, _ *string, _ *bool) (*model.User, error) {
+			UpdateFunc: func(_ string, _ *string, _ *string, _ *bool, _ *string) (*model.User, error) {
 				return nil, model.NotFoundError("user not found")
 			},
 		}
@@ -461,7 +461,7 @@ func TestUpdateUser(t *testing.T) {
 	t.Run("InternalError", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			UpdateFunc: func(_ string, _ *string, _ *string, _ *bool) (*model.User, error) {
+			UpdateFunc: func(_ string, _ *string, _ *string, _ *bool, _ *string) (*model.User, error) {
 				return nil, fiber.ErrInternalServerError
 			},
 		}

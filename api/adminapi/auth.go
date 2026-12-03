@@ -131,6 +131,12 @@ func tokenAuthMiddleware(deps authDeps) fiber.Handler {
 				return writeInvalidCredentialsV2(c, false)
 			}
 			attachTokenAuth(c, tok, header)
+			if tok.Kind == model.TokenKindSession {
+				// Session tokens inherit their user's (live) privileges.
+				if user, err := deps.users.Get(tok.OwnerUsername); err == nil && user != nil {
+					setPrincipalAuth(c, user.Privileges)
+				}
+			}
 			return c.Next()
 		}
 		if username, password, ok := parseBasicAuth(c); ok {
@@ -141,6 +147,7 @@ func tokenAuthMiddleware(deps authDeps) fiber.Handler {
 			c.Locals(localsKeyActor, user.Username)
 			c.Locals(localsKeyPrincipal, user.Username)
 			setAuthMethod(c, model.AuthMethodBasic)
+			setPrincipalAuth(c, user.Privileges)
 			return c.Next()
 		}
 		return writeInvalidCredentialsV2(c, true)
@@ -192,11 +199,9 @@ func validateBearerToken(deps authDeps, presented []byte) (*model.Token, error) 
 // a token-authenticated request, honouring an X-Actor override for service
 // tokens with AllowActorOverride.
 func attachTokenAuth(c fiber.Ctx, tok *model.Token, header string) {
-	switch tok.Kind {
-	case model.TokenKindSession:
-		setAuthMethod(c, model.AuthMethodSession)
-	default:
-		setAuthMethod(c, model.AuthMethodService)
+	method := model.AuthMethodService
+	if tok.Kind == model.TokenKindSession {
+		method = model.AuthMethodSession
 	}
 	actor := tok.Actor
 	if tok.Kind == model.TokenKindService && tok.AllowActorOverride {
@@ -210,6 +215,20 @@ func attachTokenAuth(c fiber.Ctx, tok *model.Token, header string) {
 	}
 	c.Locals(localsKeyActor, actor)
 	c.Locals(localsKeyPrincipal, principal)
+	setAuthMethod(c, method)
+	setPrincipalAuth(c, tok.Privileges)
+}
+
+// setPrincipalAuth records the request as authenticated and stores the
+// principal's parsed privileges. A malformed stored grants string degrades to
+// nil (treated as legacy full admin) rather than failing the request.
+func setPrincipalAuth(c fiber.Ctx, serializedPrivileges string) {
+	var grants []model.Privilege
+	if p, err := model.ParsePrivileges(serializedPrivileges); err == nil {
+		grants = p
+	}
+	c.Locals(localsKeyPrivileges, grants)
+	c.Locals(localsKeyAuthenticated, true)
 }
 
 // writeInvalidCredentialsV2 answers 401 invalid_client for missing (or wrong)

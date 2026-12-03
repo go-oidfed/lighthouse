@@ -20,6 +20,9 @@ type User struct {
 	DisplayName string `json:"display_name"`
 	// Disabled allows soft-disable of a user without deletion
 	Disabled bool `json:"disabled"`
+	// Privileges is the serialized privilege list ("name[:ro|rw],...") the
+	// user holds. Empty means full admin (legacy).
+	Privileges string `gorm:"type:text" json:"privileges"`
 }
 
 // UsersStore abstracts CRUD and authentication helpers for admin users.
@@ -32,8 +35,10 @@ type UsersStore interface {
 	Get(username string) (*User, error)
 	// Create creates a user; the implementation must hash the password
 	Create(username, password, displayName string) (*User, error)
-	// Update updates username/display name and optionally password
-	Update(username string, displayName *string, newPassword *string, disabled *bool) (*User, error)
+	// Update updates username/display name, optionally password, disabled and
+	// privileges. A nil pointer leaves the field unchanged; privileges is
+	// expected to be a valid serialized privilege list (or empty to clear).
+	Update(username string, displayName *string, newPassword *string, disabled *bool, privileges *string) (*User, error)
 	// Delete deletes a user by username
 	Delete(username string) error
 	// Authenticate checks a username/password combo and returns the user

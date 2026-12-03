@@ -149,6 +149,14 @@ Manage admin users for API access. This functionality is available at a separate
       (`basic|session|service|none|system`), the actor, and the credential
       identity (`principal`).
 
+    - **Privileges** — each route group is gated by a privilege with an
+      access mode (`ro` = read, `rw` = read+write). Service tokens carry their
+      own grants (set at creation, `tokens:rw`); session tokens and basic
+      users inherit their `users.privileges` (set via `users:rw`). A principal
+      with no explicit grants is a full admin. The caller's effective grants
+      are reported per group in `GET /info` (`privileges` object, absent for
+      anonymous requests).
+
 ## Security Considerations
 
 !!! warning "Production Deployments"

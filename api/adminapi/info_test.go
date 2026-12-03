@@ -157,20 +157,10 @@ func TestV2InfoReportsCapabilities(t *testing.T) {
 	}
 	for _, want := range []string{
 		"authority_hints", "keys", "kms", "conditional_status", "subordinate_status", "entity_configuration", "subordinate_config", "enroll_check", "trust_mark_instances", "audit_log",
-		"users", "auth:basic", "auth:session_tokens", "auth:service_tokens", "auth:actor_overwrite",
+		"users", "auth:basic", "auth:session_tokens", "auth:service_tokens", "auth:actor_overwrite", "auth:privileges",
 	} {
 		if got := info.Features[want]; got != string(FeatureStateSupported) {
 			t.Errorf("features[%q] = %q, want %q", want, got, string(FeatureStateSupported))
-		}
-	}
-	// Not implemented on v2 → absent from the map (a client MUST treat an
-	// absent feature as unsupported). auth:privileges is the Stage B
-	// privileges model, designed but not yet implemented.
-	for _, absent := range []string{
-		"auth:privileges",
-	} {
-		if _, ok := info.Features[absent]; ok {
-			t.Errorf("features must not contain %q (unsupported), got %v", absent, info.Features)
 		}
 	}
 	// Implemented but not enabled for this instance → disabled. The mock has

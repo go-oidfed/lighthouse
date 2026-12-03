@@ -88,8 +88,8 @@ func (s *UsersStorage) Create(username, password, displayName string) (*model.Us
 	return &u, nil
 }
 
-// Update updates display name / password / disabled
-func (s *UsersStorage) Update(username string, displayName *string, newPassword *string, disabled *bool) (
+// Update updates display name / password / disabled / privileges
+func (s *UsersStorage) Update(username string, displayName *string, newPassword *string, disabled *bool, privileges *string) (
 	*model.User, error,
 ) {
 	var u model.User
@@ -101,6 +101,9 @@ func (s *UsersStorage) Update(username string, displayName *string, newPassword 
 	}
 	if disabled != nil {
 		u.Disabled = *disabled
+	}
+	if privileges != nil {
+		u.Privileges = *privileges
 	}
 	if newPassword != nil {
 		if *newPassword == "" {

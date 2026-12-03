@@ -270,6 +270,10 @@ func registerAPI(
 			tokens:      storages.Tokens,
 			actorHeader: actorCfg.Header,
 		}))
+
+		// Privilege enforcement (v2 only): runs after auth so the principal's
+		// grants are in locals; gates each route group by path + method.
+		r.Use(privilegeMiddleware("/api/admin/v2"))
 	}
 
 	// Subordinate event history is recorded only on v1 (its
