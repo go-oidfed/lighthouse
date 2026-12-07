@@ -2448,3 +2448,121 @@ func TestEntityConfigurationConfigAggregate(t *testing.T) {
 		t.Errorf("post-delete config must be defaults: %+v", gotAfter)
 	}
 }
+
+// TestReplaceTrustMarksKeepsUnchanged verifies that reconciling the published
+// trust mark set keeps unchanged rows untouched (same id and updated_at), so an
+// unrelated entity configuration edit (e.g. a metadata change) does not bump
+// every trust mark's updated_at and show phantom diffs in the audit log.
+func TestReplaceTrustMarksKeepsUnchanged(t *testing.T) {
+	t.Parallel()
+	store := newTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("backends: %v", err)
+	}
+	tm := backends.PublishedTrustMarks
+	h := &ecConfigHandlers{trustMarks: tm}
+
+	seed, err := tm.Create(smodel.AddTrustMark{
+		TrustMarkType:   "https://example.org/tm/op",
+		TrustMarkIssuer: "https://issuer.example.org",
+	})
+	if err != nil {
+		t.Fatalf("seed trust mark: %v", err)
+	}
+
+	// Reconcile with identical content: the row must be untouched (same id and updated_at).
+	if err := h.replaceTrustMarks([]smodel.PublishedTrustMark{*seed}); err != nil {
+		t.Fatalf("reconcile unchanged: %v", err)
+	}
+	got, err := tm.List()
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("row count = %d, want 1", len(got))
+	}
+	if got[0].ID != seed.ID {
+		t.Errorf("unchanged row id = %d, want %d (recreated)", got[0].ID, seed.ID)
+	}
+	if got[0].UpdatedAt != seed.UpdatedAt {
+		t.Errorf("unchanged row updated_at = %d, want %d (bumped)", got[0].UpdatedAt, seed.UpdatedAt)
+	}
+
+	// A real change updates in place (same id, new content).
+	changed := *seed
+	changed.Refresh = true
+	if err := h.replaceTrustMarks([]smodel.PublishedTrustMark{changed}); err != nil {
+		t.Fatalf("reconcile changed: %v", err)
+	}
+	got, _ = tm.List()
+	if len(got) != 1 {
+		t.Fatalf("row count after change = %d, want 1", len(got))
+	}
+	if got[0].ID != seed.ID {
+		t.Errorf("changed row id = %d, want %d", got[0].ID, seed.ID)
+	}
+	if !got[0].Refresh {
+		t.Errorf("changed row refresh not persisted")
+	}
+
+	// Removing it clears the set.
+	if err := h.replaceTrustMarks(nil); err != nil {
+		t.Fatalf("reconcile remove: %v", err)
+	}
+	got, _ = tm.List()
+	if len(got) != 0 {
+		t.Errorf("row count after remove = %d, want 0", len(got))
+	}
+}
+
+// TestEntityConfigConfigPatchAuditSnapshot verifies that a PATCH to the entity
+// configuration aggregate captures the real before/after in the audit log: the
+// before snapshot must hold the pre-change values (not be aliased to the
+// patched document), so the audit diff shows the actual change.
+func TestEntityConfigConfigPatchAuditSnapshot(t *testing.T) {
+	t.Parallel()
+	app := setupV1V2App(t)
+	base := "/api/admin/v2/entity-configuration/config"
+
+	put := `{"metadata":{"federation_entity":{"organization_name":"Old Org"}}}`
+	req := httptest.NewRequest("PUT", base, strings.NewReader(put))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body := doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+
+	patch := `{"metadata":{"federation_entity":{"organization_name":"New Org"}}}`
+	req = httptest.NewRequest("PATCH", base, strings.NewReader(patch))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/auditlog", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var log struct {
+		Events []struct {
+			Type       string          `json:"type"`
+			DataBefore json.RawMessage `json:"data_before"`
+			DataAfter  json.RawMessage `json:"data_after"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(body, &log); err != nil {
+		t.Fatalf("parse auditlog: %v", err)
+	}
+	found := false
+	for _, e := range log.Events {
+		if e.Type != "entity_configuration_config_updated" {
+			continue
+		}
+		found = true
+		if !strings.Contains(string(e.DataBefore), "Old Org") {
+			t.Errorf("data_before does not hold the pre-change value: %s", e.DataBefore)
+		}
+		if !strings.Contains(string(e.DataAfter), "New Org") {
+			t.Errorf("data_after does not hold the new value: %s", e.DataAfter)
+		}
+	}
+	if !found {
+		t.Fatal("no entity_configuration_config_updated audit entry")
+	}
+}

@@ -36,6 +36,21 @@ type subordinateConfigHandlers struct {
 	storages *smodel.Backends
 }
 
+// cloneSubConfig deep-copies a subordinate config aggregate via JSON
+// round-trip, so a before-snapshot taken from an assemble() pointer stays
+// independent of later in-place edits to the original.
+func cloneSubConfig(src *subordinateConfig) (*subordinateConfig, error) {
+	b, err := json.Marshal(src)
+	if err != nil {
+		return nil, err
+	}
+	var c subordinateConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
 const subCfgScope = smodel.KeyValueScopeSubordinateStatement
 
 // assemble reads the four config pieces from their canonical KV storage.
@@ -157,7 +172,13 @@ func (h *subordinateConfigHandlers) patch(c fiber.Ctx) error {
 	if err != nil {
 		return serverError(c, err.Error())
 	}
-	before := cur
+	// assemble returns a pointer; copy it so the before-snapshot is not
+	// mutated by the field merges below (which otherwise collapse data_before
+	// onto data_after and hide the change from the audit log diff).
+	before, err := cloneSubConfig(cur)
+	if err != nil {
+		return serverError(c, err.Error())
+	}
 
 	if raw, ok := body["lifetime"]; ok {
 		if isJSONNull(raw) {

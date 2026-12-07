@@ -3,6 +3,7 @@ package adminapi
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
@@ -108,9 +109,14 @@ func (h *ecConfigHandlers) write(cfg *entityConfigConfig) error {
 	return h.replaceTrustMarks(cfg.TrustMarks)
 }
 
-// replaceTrustMarks replaces the published trust mark set with tms (bulk
-// replace: clear existing, then create the given entries). It is a no-op when
-// no trust marks store is configured.
+// replaceTrustMarks reconciles the published trust mark set to match tms. It
+// removes entries that are no longer wanted, updates ones whose content
+// changed in place (so their updated_at reflects the change), creates new
+// entries, and — importantly — leaves unchanged entries untouched. Keeping
+// unchanged rows stable means an unrelated entity configuration edit (e.g. a
+// metadata change) does not bump every trust mark's updated_at or show phantom
+// diffs in the audit log. It is a no-op when no trust marks store is
+// configured.
 func (h *ecConfigHandlers) replaceTrustMarks(tms []smodel.PublishedTrustMark) error {
 	if h.trustMarks == nil {
 		if len(tms) > 0 {
@@ -122,28 +128,90 @@ func (h *ecConfigHandlers) replaceTrustMarks(tms []smodel.PublishedTrustMark) er
 	if err != nil {
 		return err
 	}
-	for _, tm := range existing {
-		if err := h.trustMarks.Delete(strconv.FormatUint(uint64(tm.ID), 10)); err != nil {
+	existingByType := make(map[string]smodel.PublishedTrustMark, len(existing))
+	for _, cur := range existing {
+		existingByType[cur.TrustMarkType] = cur
+	}
+	desiredByType := make(map[string]smodel.PublishedTrustMark, len(tms))
+	for _, tm := range tms {
+		desiredByType[tm.TrustMarkType] = tm
+	}
+
+	// Remove entries no longer wanted (in existing order, which is stable).
+	for _, cur := range existing {
+		if _, ok := desiredByType[cur.TrustMarkType]; ok {
+			continue
+		}
+		if err := h.trustMarks.Delete(strconv.FormatUint(uint64(cur.ID), 10)); err != nil {
 			return err
 		}
 	}
+	// Reconcile content of kept entries; unchanged ones are left in place.
+	for _, cur := range existing {
+		want, ok := desiredByType[cur.TrustMarkType]
+		if !ok || sameTrustMark(cur, want) {
+			continue
+		}
+		if _, err := h.trustMarks.Update(strconv.FormatUint(uint64(cur.ID), 10), smodel.AddTrustMark{
+			TrustMarkType:      want.TrustMarkType,
+			TrustMarkIssuer:    want.TrustMarkIssuer,
+			TrustMark:          want.TrustMarkJWT,
+			Refresh:            want.Refresh,
+			MinLifetime:        want.MinLifetime,
+			RefreshGracePeriod: want.RefreshGracePeriod,
+			RefreshRateLimit:   want.RefreshRateLimit,
+			SelfIssuanceSpec:   want.SelfIssuanceSpec,
+		}); err != nil {
+			return err
+		}
+	}
+	// Create genuinely new entries, preserving the desired order.
 	for _, tm := range tms {
-		if _, err := h.trustMarks.Create(
-			smodel.AddTrustMark{
-				TrustMarkType:      tm.TrustMarkType,
-				TrustMarkIssuer:    tm.TrustMarkIssuer,
-				TrustMark:          tm.TrustMarkJWT,
-				Refresh:            tm.Refresh,
-				MinLifetime:        tm.MinLifetime,
-				RefreshGracePeriod: tm.RefreshGracePeriod,
-				RefreshRateLimit:   tm.RefreshRateLimit,
-				SelfIssuanceSpec:   tm.SelfIssuanceSpec,
-			},
-		); err != nil {
+		if _, existed := existingByType[tm.TrustMarkType]; existed {
+			continue
+		}
+		if _, err := h.trustMarks.Create(smodel.AddTrustMark{
+			TrustMarkType:      tm.TrustMarkType,
+			TrustMarkIssuer:    tm.TrustMarkIssuer,
+			TrustMark:          tm.TrustMarkJWT,
+			Refresh:            tm.Refresh,
+			MinLifetime:        tm.MinLifetime,
+			RefreshGracePeriod: tm.RefreshGracePeriod,
+			RefreshRateLimit:   tm.RefreshRateLimit,
+			SelfIssuanceSpec:   tm.SelfIssuanceSpec,
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// cloneECConfig deep-copies an entity config aggregate via JSON round-trip, so
+// a before-snapshot taken from an assemble() pointer stays independent of later
+// in-place edits to the original.
+func cloneECConfig(src *entityConfigConfig) (*entityConfigConfig, error) {
+	b, err := json.Marshal(src)
+	if err != nil {
+		return nil, err
+	}
+	var c entityConfigConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// sameTrustMark reports whether two published trust marks carry identical
+// content, ignoring row metadata (id, created_at, updated_at, deleted_at).
+func sameTrustMark(a, b smodel.PublishedTrustMark) bool {
+	return a.TrustMarkType == b.TrustMarkType &&
+		a.TrustMarkIssuer == b.TrustMarkIssuer &&
+		a.TrustMarkJWT == b.TrustMarkJWT &&
+		a.Refresh == b.Refresh &&
+		a.MinLifetime == b.MinLifetime &&
+		a.RefreshGracePeriod == b.RefreshGracePeriod &&
+		a.RefreshRateLimit == b.RefreshRateLimit &&
+		reflect.DeepEqual(a.SelfIssuanceSpec, b.SelfIssuanceSpec)
 }
 
 func (h *ecConfigHandlers) put(c fiber.Ctx) error {
@@ -179,7 +247,13 @@ func (h *ecConfigHandlers) patch(c fiber.Ctx) error {
 	if err != nil {
 		return serverError(c, err.Error())
 	}
-	before := cur
+	// assemble returns a pointer; copy it so the before-snapshot is not
+	// mutated by the merge below (previously both before and after ended up
+	// identical, hiding the change from the audit log diff).
+	before, err := cloneECConfig(cur)
+	if err != nil {
+		return serverError(c, err.Error())
+	}
 
 	// Lifetime
 	if raw, ok := body["lifetime"]; ok {
