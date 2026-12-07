@@ -320,7 +320,23 @@ func TestV2LoginThenLogout(t *testing.T) {
 	t.Parallel()
 	users := oneUserStore("alice", "pw")
 	store := newMockTokenStore()
-	app, _ := v2AuthApp(t, users, store)
+	app, audit := v2AuthApp(t, users, store)
+
+	// Audit events by resource type, newest first (both login and logout are
+	// POSTs, so they share event type "created" and differ by resource_type).
+	byResource := func() map[string]model.AdminEvent {
+		evs, _, err := audit.List(model.AuditLogQueryOpts{})
+		if err != nil {
+			t.Fatalf("list audit: %v", err)
+		}
+		m := make(map[string]model.AdminEvent, len(evs))
+		for _, e := range evs {
+			if _, ok := m[e.ResourceType]; !ok {
+				m[e.ResourceType] = e // newest first
+			}
+		}
+		return m
+	}
 
 	login := func(pw string) (*http.Response, []byte) {
 		req := httptest.NewRequest("POST", "/api/admin/v2/login", http.NoBody)
@@ -359,6 +375,31 @@ func TestV2LoginThenLogout(t *testing.T) {
 	resp, body = doRequest(t, app, logout)
 	requireStatus(t, resp, body, http.StatusNoContent)
 	_ = doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", got.AccessToken), http.StatusUnauthorized)
+
+	// Login and logout are audited with the actor and a real auth method, not
+	// the anonymous fallback. The login resource covers both the successful and
+	// the failed attempt (outcome varies), so only actor+method are pinned.
+	res := byResource()
+	for rt, want := range map[string][2]string{
+		"login":  {"alice", model.AuthMethodBasic},
+		"logout": {"alice", model.AuthMethodSession},
+	} {
+		e, ok := res[rt]
+		if !ok {
+			t.Errorf("no audit entry for %s", rt)
+			continue
+		}
+		if e.Actor != want[0] {
+			t.Errorf("%s audit actor = %q, want %q", rt, e.Actor, want[0])
+		}
+		if e.AuthMethod != want[1] {
+			t.Errorf("%s audit auth_method = %q, want %q", rt, e.AuthMethod, want[1])
+		}
+	}
+	// The logout is a single successful event.
+	if e, ok := res["logout"]; ok && e.Outcome != model.OutcomeSuccess {
+		t.Errorf("logout audit outcome = %q, want success", e.Outcome)
+	}
 }
 
 func TestLoginFailureLimiter(t *testing.T) {

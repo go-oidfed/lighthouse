@@ -94,6 +94,11 @@ func registerAuth(
 		if !ok {
 			return writeInvalidCredentialsV2(c, true)
 		}
+		// /login is mounted before the auth middleware, so the actor and auth
+		// method are not set automatically. Record them explicitly (for both
+		// successful and failed attempts) so the audit entry is meaningful.
+		c.Locals(localsKeyActor, username)
+		setAuthMethod(c, model.AuthMethodBasic)
 		ip := c.IP()
 		if retryAfter, blocked := limiter.blocked(ip); blocked {
 			c.Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
@@ -144,10 +149,15 @@ func registerAuth(
 		if !ok {
 			return writeInvalidCredentialsV2(c, true)
 		}
+		// /logout is mounted before the auth middleware: mark it as a session
+		// auth event up front (a bearer was presented), then attach the actor
+		// to the revoked session when it resolves.
+		setAuthMethod(c, model.AuthMethodSession)
 		tok, err := tokens.GetByHash(hashTokenValue(string(presented)))
 		if err != nil {
 			return writeInvalidCredentialsV2(c, false)
 		}
+		c.Locals(localsKeyActor, tok.Actor)
 		if err := tokens.Revoke(tok.ID); err != nil {
 			return writeServerError(c, err)
 		}
