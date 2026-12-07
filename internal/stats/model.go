@@ -2,10 +2,37 @@ package stats
 
 import (
 	"encoding/json"
+	"hash/fnv"
 	"time"
 
 	"gorm.io/gorm"
 )
+
+// Filter narrows window statistics queries by per-request dimensions. All
+// fields are optional; zero/empty values leave the dimension unfiltered.
+// Filtering only applies where per-request logs exist (the detailed-window
+// queries); the daily rollups carry no such dimensions.
+type Filter struct {
+	// StatusCode matches requests with this HTTP status code.
+	StatusCode int
+	// ClientIP matches requests from this client IP (exact).
+	ClientIP string
+	// UserAgent matches requests with this user agent (hashed, exact).
+	UserAgent string
+	// ParamKey/ParamValue match a captured query parameter pair (exact).
+	// A bare ParamKey matches any value for that key.
+	ParamKey   string
+	ParamValue string
+}
+
+// HashUserAgent returns the FNV-1a hash used to index user agents in
+// RequestLog.UserAgentHash. Filtering by user agent hashes the provided
+// value the same way so the indexed column can be used.
+func HashUserAgent(s string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum32()
+}
 
 // RequestLog represents a single request to a federation endpoint.
 // This is stored in the database for detailed analytics.

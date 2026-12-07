@@ -1,4 +1,3 @@
-## LightHouse 0.30.0
 
 ### Features
 
@@ -30,6 +29,16 @@
   /api/v1/admin/subordinates/{id}/history` and the subordinate event system
   are retained on v1; audit logging and the new aggregate/feature routes
   (`/…/config`, `/trust-marks/instances`, `/enroll-check`) are v2-only.
+- **Stats API server-side filters.** `GET /stats/summary`, `/stats/top/*`,
+  `/stats/timeseries` and `/stats/latency` accept `status`, `client_ip`,
+  `user_agent`, `param_key` and `param_value` query parameters and narrow the
+  per-request-log queries accordingly (exact matching; the user agent matches
+  via its FNV-1a index, query parameters inside the captured JSON). Filtering
+  only applies within the detailed-log retention window — the daily rollup
+  endpoint (`/stats/daily`) is unchanged. Retention periods remain exposed via
+  `GET /stats/retention`.
+
+## LightHouse 0.30.0
 
 ### Deprecated
 

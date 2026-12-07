@@ -17,14 +17,14 @@ import (
 
 type mockStatsStorageBackend struct {
 	insertBatchFn          func([]*istats.RequestLog) error
-	getSummaryFn           func(time.Time, time.Time) (*istats.Summary, error)
-	getTopEndpointsFn      func(time.Time, time.Time, int) ([]istats.TopEntry, error)
-	getTopUserAgentsFn     func(time.Time, time.Time, int) ([]istats.TopEntry, error)
-	getTopClientsFn        func(time.Time, time.Time, int) ([]istats.TopEntry, error)
-	getTopCountriesFn      func(time.Time, time.Time, int) ([]istats.TopEntry, error)
-	getTopQueryParamsFn    func(time.Time, time.Time, string, int) ([]istats.TopEntry, error)
-	getTimeSeriesFn        func(time.Time, time.Time, string, istats.Interval) ([]istats.TimeSeriesPoint, error)
-	getLatencyFn           func(time.Time, time.Time, string) (*istats.LatencyStats, error)
+	getSummaryFn           func(time.Time, time.Time, istats.Filter) (*istats.Summary, error)
+	getTopEndpointsFn      func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error)
+	getTopUserAgentsFn     func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error)
+	getTopClientsFn        func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error)
+	getTopCountriesFn      func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error)
+	getTopQueryParamsFn    func(time.Time, time.Time, string, istats.Filter, int) ([]istats.TopEntry, error)
+	getTimeSeriesFn        func(time.Time, time.Time, string, istats.Filter, istats.Interval) ([]istats.TimeSeriesPoint, error)
+	getLatencyFn           func(time.Time, time.Time, string, istats.Filter) (*istats.LatencyStats, error)
 	aggregateDailyStatsFn  func(time.Time) error
 	hasDailyStatsForDateFn func(time.Time) (bool, error)
 	getDailyStatsFn        func(time.Time, time.Time) ([]istats.DailyStats, error)
@@ -41,36 +41,36 @@ func (m *mockStatsStorageBackend) InsertBatch(entries []*istats.RequestLog) erro
 	return nil
 }
 
-func (m *mockStatsStorageBackend) GetSummary(from, to time.Time) (*istats.Summary, error) {
-	return m.getSummaryFn(from, to)
+func (m *mockStatsStorageBackend) GetSummary(from, to time.Time, f istats.Filter) (*istats.Summary, error) {
+	return m.getSummaryFn(from, to, f)
 }
 
-func (m *mockStatsStorageBackend) GetTopEndpoints(from, to time.Time, limit int) ([]istats.TopEntry, error) {
-	return m.getTopEndpointsFn(from, to, limit)
+func (m *mockStatsStorageBackend) GetTopEndpoints(from, to time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
+	return m.getTopEndpointsFn(from, to, f, limit)
 }
 
-func (m *mockStatsStorageBackend) GetTopUserAgents(from, to time.Time, limit int) ([]istats.TopEntry, error) {
-	return m.getTopUserAgentsFn(from, to, limit)
+func (m *mockStatsStorageBackend) GetTopUserAgents(from, to time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
+	return m.getTopUserAgentsFn(from, to, f, limit)
 }
 
-func (m *mockStatsStorageBackend) GetTopClients(from, to time.Time, limit int) ([]istats.TopEntry, error) {
-	return m.getTopClientsFn(from, to, limit)
+func (m *mockStatsStorageBackend) GetTopClients(from, to time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
+	return m.getTopClientsFn(from, to, f, limit)
 }
 
-func (m *mockStatsStorageBackend) GetTopCountries(from, to time.Time, limit int) ([]istats.TopEntry, error) {
-	return m.getTopCountriesFn(from, to, limit)
+func (m *mockStatsStorageBackend) GetTopCountries(from, to time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
+	return m.getTopCountriesFn(from, to, f, limit)
 }
 
-func (m *mockStatsStorageBackend) GetTopQueryParams(from, to time.Time, endpoint string, limit int) ([]istats.TopEntry, error) {
-	return m.getTopQueryParamsFn(from, to, endpoint, limit)
+func (m *mockStatsStorageBackend) GetTopQueryParams(from, to time.Time, endpoint string, f istats.Filter, limit int) ([]istats.TopEntry, error) {
+	return m.getTopQueryParamsFn(from, to, endpoint, f, limit)
 }
 
-func (m *mockStatsStorageBackend) GetTimeSeries(from, to time.Time, endpoint string, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
-	return m.getTimeSeriesFn(from, to, endpoint, interval)
+func (m *mockStatsStorageBackend) GetTimeSeries(from, to time.Time, endpoint string, f istats.Filter, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
+	return m.getTimeSeriesFn(from, to, endpoint, f, interval)
 }
 
-func (m *mockStatsStorageBackend) GetLatencyPercentiles(from, to time.Time, endpoint string) (*istats.LatencyStats, error) {
-	return m.getLatencyFn(from, to, endpoint)
+func (m *mockStatsStorageBackend) GetLatencyPercentiles(from, to time.Time, endpoint string, f istats.Filter) (*istats.LatencyStats, error) {
+	return m.getLatencyFn(from, to, endpoint, f)
 }
 
 func (m *mockStatsStorageBackend) AggregateDailyStats(date time.Time) error {
@@ -129,7 +129,7 @@ func TestStatsAPISummary(t *testing.T) {
 		var gotFrom time.Time
 		var gotTo time.Time
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getSummaryFn: func(from, to time.Time) (*istats.Summary, error) {
+			getSummaryFn: func(from, to time.Time, f istats.Filter) (*istats.Summary, error) {
 				gotFrom = from
 				gotTo = to
 				return &istats.Summary{TotalRequests: 42}, nil
@@ -156,7 +156,7 @@ func TestStatsAPISummary(t *testing.T) {
 		var gotFrom time.Time
 		var gotTo time.Time
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getSummaryFn: func(from, to time.Time) (*istats.Summary, error) {
+			getSummaryFn: func(from, to time.Time, f istats.Filter) (*istats.Summary, error) {
 				gotFrom = from
 				gotTo = to
 				return &istats.Summary{}, nil
@@ -177,7 +177,7 @@ func TestStatsAPISummary(t *testing.T) {
 		t.Parallel()
 
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getSummaryFn: func(_, _ time.Time) (*istats.Summary, error) {
+			getSummaryFn: func(_, _ time.Time, f istats.Filter) (*istats.Summary, error) {
 				return nil, io.ErrUnexpectedEOF
 			},
 		})
@@ -198,7 +198,7 @@ func TestStatsAPITopEndpoints(t *testing.T) {
 		var gotTo time.Time
 		var gotLimit int
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopEndpointsFn: func(from, to time.Time, limit int) ([]istats.TopEntry, error) {
+			getTopEndpointsFn: func(from, to time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
 				gotFrom = from
 				gotTo = to
 				gotLimit = limit
@@ -230,7 +230,7 @@ func TestStatsAPITopEndpoints(t *testing.T) {
 
 		var gotLimit int
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopEndpointsFn: func(_, _ time.Time, limit int) ([]istats.TopEntry, error) {
+			getTopEndpointsFn: func(_, _ time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
 				gotLimit = limit
 				return []istats.TopEntry{}, nil
 			},
@@ -253,7 +253,7 @@ func TestStatsAPITopBreakdowns(t *testing.T) {
 
 		var gotLimit int
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopUserAgentsFn: func(_, _ time.Time, limit int) ([]istats.TopEntry, error) {
+			getTopUserAgentsFn: func(_, _ time.Time, f istats.Filter, limit int) ([]istats.TopEntry, error) {
 				gotLimit = limit
 				return []istats.TopEntry{{Value: "curl/8.0", Count: 5}}, nil
 			},
@@ -274,7 +274,7 @@ func TestStatsAPITopBreakdowns(t *testing.T) {
 		t.Parallel()
 
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopClientsFn: func(_, _ time.Time, _ int) ([]istats.TopEntry, error) {
+			getTopClientsFn: func(_, _ time.Time, _ istats.Filter, _ int) ([]istats.TopEntry, error) {
 				return []istats.TopEntry{{Value: "127.0.0.1", Count: 4}}, nil
 			},
 		})
@@ -291,7 +291,7 @@ func TestStatsAPITopBreakdowns(t *testing.T) {
 		t.Parallel()
 
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopCountriesFn: func(_, _ time.Time, _ int) ([]istats.TopEntry, error) {
+			getTopCountriesFn: func(_, _ time.Time, _ istats.Filter, _ int) ([]istats.TopEntry, error) {
 				return []istats.TopEntry{{Value: "SE", Count: 3}}, nil
 			},
 		})
@@ -310,7 +310,7 @@ func TestStatsAPITopBreakdowns(t *testing.T) {
 		var gotEndpoint string
 		var gotLimit int
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTopQueryParamsFn: func(_, _ time.Time, endpoint string, limit int) ([]istats.TopEntry, error) {
+			getTopQueryParamsFn: func(_, _ time.Time, endpoint string, f istats.Filter, limit int) ([]istats.TopEntry, error) {
 				gotEndpoint = endpoint
 				gotLimit = limit
 				return []istats.TopEntry{{Value: "sub=https://rp.example", Count: 7}}, nil
@@ -338,7 +338,7 @@ func TestStatsAPITimeSeriesLatencyAndDaily(t *testing.T) {
 		var gotEndpoint string
 		var gotInterval istats.Interval
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTimeSeriesFn: func(_, _ time.Time, endpoint string, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
+			getTimeSeriesFn: func(_, _ time.Time, endpoint string, f istats.Filter, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
 				gotEndpoint = endpoint
 				gotInterval = interval
 				return []istats.TimeSeriesPoint{{Timestamp: time.Date(2026, 3, 6, 0, 0, 0, 0, time.UTC), RequestCount: 12}}, nil
@@ -361,7 +361,7 @@ func TestStatsAPITimeSeriesLatencyAndDaily(t *testing.T) {
 
 		var gotInterval istats.Interval
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getTimeSeriesFn: func(_, _ time.Time, _ string, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
+			getTimeSeriesFn: func(_, _ time.Time, _ string, f istats.Filter, interval istats.Interval) ([]istats.TimeSeriesPoint, error) {
 				gotInterval = interval
 				return []istats.TimeSeriesPoint{}, nil
 			},
@@ -380,7 +380,7 @@ func TestStatsAPITimeSeriesLatencyAndDaily(t *testing.T) {
 
 		var gotEndpoint string
 		app := setupStatsTestApp(t, &mockStatsStorageBackend{
-			getLatencyFn: func(_, _ time.Time, endpoint string) (*istats.LatencyStats, error) {
+			getLatencyFn: func(_, _ time.Time, endpoint string, f istats.Filter) (*istats.LatencyStats, error) {
 				gotEndpoint = endpoint
 				return &istats.LatencyStats{P95Ms: 120, AvgMs: 45.5}, nil
 			},
@@ -507,17 +507,21 @@ func TestStatsV2Mount(t *testing.T) {
 	// Back the stats routes with the in-memory mock so no stats tables are
 	// needed.
 	backends.Stats = &mockStatsStorageBackend{
-		getSummaryFn:        func(time.Time, time.Time) (*istats.Summary, error) { return &istats.Summary{}, nil },
-		getTopEndpointsFn:   func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
-		getTopUserAgentsFn:  func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
-		getTopClientsFn:     func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
-		getTopCountriesFn:   func(time.Time, time.Time, int) ([]istats.TopEntry, error) { return nil, nil },
-		getTopQueryParamsFn: func(time.Time, time.Time, string, int) ([]istats.TopEntry, error) { return nil, nil },
-		getTimeSeriesFn:     func(time.Time, time.Time, string, istats.Interval) ([]istats.TimeSeriesPoint, error) { return nil, nil },
-		getLatencyFn:        func(time.Time, time.Time, string) (*istats.LatencyStats, error) { return &istats.LatencyStats{}, nil },
-		getDailyStatsFn:     func(time.Time, time.Time) ([]istats.DailyStats, error) { return nil, nil },
-		exportCSVFn:         func(time.Time, time.Time, io.Writer) error { return nil },
-		exportJSONFn:        func(time.Time, time.Time, io.Writer) error { return nil },
+		getSummaryFn:        func(time.Time, time.Time, istats.Filter) (*istats.Summary, error) { return &istats.Summary{}, nil },
+		getTopEndpointsFn:   func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopUserAgentsFn:  func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopClientsFn:     func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopCountriesFn:   func(time.Time, time.Time, istats.Filter, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTopQueryParamsFn: func(time.Time, time.Time, string, istats.Filter, int) ([]istats.TopEntry, error) { return nil, nil },
+		getTimeSeriesFn: func(time.Time, time.Time, string, istats.Filter, istats.Interval) ([]istats.TimeSeriesPoint, error) {
+			return nil, nil
+		},
+		getLatencyFn: func(time.Time, time.Time, string, istats.Filter) (*istats.LatencyStats, error) {
+			return &istats.LatencyStats{}, nil
+		},
+		getDailyStatsFn: func(time.Time, time.Time) ([]istats.DailyStats, error) { return nil, nil },
+		exportCSVFn:     func(time.Time, time.Time, io.Writer) error { return nil },
+		exportJSONFn:    func(time.Time, time.Time, io.Writer) error { return nil },
 	}
 	km := KeyManagement{APIManagedPKs: store.DBPublicKeyStorage("api-managed")}
 	if err := km.APIManagedPKs.Load(); err != nil {

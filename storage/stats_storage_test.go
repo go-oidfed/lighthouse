@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestGetTimeSeries_SqliteHourBuckets(t *testing.T) {
 	from := base.Add(-time.Second)
 	to := base.Add(2 * time.Hour)
 
-	points, err := s.GetTimeSeries(from, to, "", stats.IntervalHour)
+	points, err := s.GetTimeSeries(from, to, "", stats.Filter{}, stats.IntervalHour)
 	require.NoError(t, err)
 	require.Len(t, points, 2)
 
@@ -125,7 +126,7 @@ func TestGetTimeSeries_SqliteDayBuckets(t *testing.T) {
 	from := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 7, 3, 0, 0, 0, 0, time.UTC)
 
-	points, err := s.GetTimeSeries(from, to, "", stats.IntervalDay)
+	points, err := s.GetTimeSeries(from, to, "", stats.Filter{}, stats.IntervalDay)
 	require.NoError(t, err)
 	require.Len(t, points, 2)
 
@@ -167,7 +168,7 @@ func TestGetTimeSeries_SqliteEndpointFilter(t *testing.T) {
 	}
 	insertLogs(t, s, logs...)
 
-	points, err := s.GetTimeSeries(ts.Add(-time.Second), ts.Add(time.Hour), "fetch", stats.IntervalHour)
+	points, err := s.GetTimeSeries(ts.Add(-time.Second), ts.Add(time.Hour), "fetch", stats.Filter{}, stats.IntervalHour)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
 	assert.Equal(t, int64(2), points[0].RequestCount)
@@ -328,7 +329,7 @@ func TestGetTimeSeries_SqliteEmptyRange(t *testing.T) {
 	points, err := s.GetTimeSeries(
 		time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC),
-		"", stats.IntervalHour,
+		"", stats.Filter{}, stats.IntervalHour,
 	)
 	require.NoError(t, err)
 	assert.Empty(t, points)
@@ -431,7 +432,7 @@ func TestGetTimeSeries_SqliteIntervalCoverage(t *testing.T) {
 	for _, iv := range intervals {
 		t.Run(
 			string(iv), func(t *testing.T) {
-				points, err := s.GetTimeSeries(ts.Add(-time.Hour), ts.Add(time.Hour), "", iv)
+				points, err := s.GetTimeSeries(ts.Add(-time.Hour), ts.Add(time.Hour), "", stats.Filter{}, iv)
 				require.NoError(t, err)
 				require.Len(t, points, 1)
 				// Bucket must be at or before the event timestamp and in UTC.
@@ -443,4 +444,62 @@ func TestGetTimeSeries_SqliteIntervalCoverage(t *testing.T) {
 			},
 		)
 	}
+}
+
+func TestStatsFilter(t *testing.T) {
+	t.Parallel()
+	s := newSQLiteStatsStorage(t)
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	insertLogs(t, s,
+		&stats.RequestLog{Timestamp: base, Endpoint: "fetch", Method: "GET", StatusCode: 200,
+			ClientIP: "10.0.0.1", UserAgent: "agent-a", UserAgentHash: stats.HashUserAgent("agent-a"),
+			QueryParams: json.RawMessage(`{"trust_anchor":"https://example.com"}`)},
+		&stats.RequestLog{Timestamp: base.Add(time.Minute), Endpoint: "fetch", Method: "GET", StatusCode: 500,
+			ClientIP: "10.0.0.1", UserAgent: "agent-a", UserAgentHash: stats.HashUserAgent("agent-a"),
+			QueryParams: json.RawMessage(`{"trust_anchor":"https://example.com"}`)},
+		&stats.RequestLog{Timestamp: base.Add(2 * time.Minute), Endpoint: "resolve", Method: "GET", StatusCode: 200,
+			ClientIP: "10.0.0.2", UserAgent: "agent-b", UserAgentHash: stats.HashUserAgent("agent-b"),
+			QueryParams: json.RawMessage(`{"trust_anchor":"https://other.example"}`)},
+	)
+	from, to := base.Add(-time.Second), base.Add(time.Hour)
+
+	t.Run("Status", func(t *testing.T) {
+		sum, err := s.GetSummary(from, to, stats.Filter{StatusCode: 200})
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, sum.TotalRequests)
+		assert.EqualValues(t, 2, sum.RequestsByStatus[200])
+		assert.NotContains(t, sum.RequestsByStatus, 500)
+	})
+	t.Run("ClientIP", func(t *testing.T) {
+		ips, err := s.GetTopClients(from, to, stats.Filter{ClientIP: "10.0.0.2"}, 10)
+		require.NoError(t, err)
+		require.Len(t, ips, 1)
+		assert.Equal(t, "10.0.0.2", ips[0].Value)
+		assert.EqualValues(t, 1, ips[0].Count)
+	})
+	t.Run("UserAgent", func(t *testing.T) {
+		uas, err := s.GetTopUserAgents(from, to, stats.Filter{UserAgent: "agent-b"}, 10)
+		require.NoError(t, err)
+		require.Len(t, uas, 1)
+		assert.Equal(t, "agent-b", uas[0].Value)
+		assert.EqualValues(t, 1, uas[0].Count)
+	})
+	t.Run("ParamPair", func(t *testing.T) {
+		eps, err := s.GetTopEndpoints(from, to, stats.Filter{ParamKey: "trust_anchor", ParamValue: "https://other.example"}, 10)
+		require.NoError(t, err)
+		require.Len(t, eps, 1)
+		assert.Equal(t, "resolve", eps[0].Value)
+		assert.EqualValues(t, 1, eps[0].Count)
+	})
+	t.Run("ParamKeyOnly", func(t *testing.T) {
+		sum, err := s.GetSummary(from, to, stats.Filter{ParamKey: "trust_anchor"})
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, sum.TotalRequests)
+	})
+	t.Run("Combined", func(t *testing.T) {
+		ts, err := s.GetTimeSeries(from, to, "fetch", stats.Filter{StatusCode: 200, ClientIP: "10.0.0.1"}, stats.IntervalHour)
+		require.NoError(t, err)
+		require.Len(t, ts, 1)
+		assert.EqualValues(t, 1, ts[0].RequestCount)
+	})
 }

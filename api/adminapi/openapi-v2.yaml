@@ -3540,6 +3540,11 @@ paths:
           description: End of the time range (RFC3339 or YYYY-MM-DD).
           schema:
             type: string
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3585,6 +3590,11 @@ paths:
         - $ref: '#/components/parameters/StatsFromParam'
         - $ref: '#/components/parameters/StatsToParam'
         - $ref: '#/components/parameters/StatsLimitParam'
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3616,6 +3626,11 @@ paths:
         - $ref: '#/components/parameters/StatsFromParam'
         - $ref: '#/components/parameters/StatsToParam'
         - $ref: '#/components/parameters/StatsLimitParam'
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3647,6 +3662,11 @@ paths:
         - $ref: '#/components/parameters/StatsFromParam'
         - $ref: '#/components/parameters/StatsToParam'
         - $ref: '#/components/parameters/StatsLimitParam'
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3678,6 +3698,11 @@ paths:
         - $ref: '#/components/parameters/StatsFromParam'
         - $ref: '#/components/parameters/StatsToParam'
         - $ref: '#/components/parameters/StatsLimitParam'
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3715,6 +3740,11 @@ paths:
           description: Restrict to one federation endpoint type (e.g. fetch).
           schema:
             type: string
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3761,6 +3791,11 @@ paths:
             type: string
             enum: [minute, hour, day, week]
             default: hour
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -3799,6 +3834,11 @@ paths:
           description: Restrict to one federation endpoint type.
           schema:
             type: string
+        - $ref: '#/components/parameters/StatsStatusFilterParam'
+        - $ref: '#/components/parameters/StatsClientIPFilterParam'
+        - $ref: '#/components/parameters/StatsUserAgentFilterParam'
+        - $ref: '#/components/parameters/StatsParamKeyFilterParam'
+        - $ref: '#/components/parameters/StatsParamValueFilterParam'
       responses:
         '200':
           description: OK
@@ -6603,6 +6643,45 @@ components:
         minimum: 1
         maximum: 100
         default: 10
+    StatsStatusFilterParam:
+      name: status
+      in: query
+      required: false
+      description: Filter by HTTP status code (exact).
+      schema:
+        type: integer
+    StatsClientIPFilterParam:
+      name: client_ip
+      in: query
+      required: false
+      description: Filter by client IP address (exact).
+      schema:
+        type: string
+    StatsUserAgentFilterParam:
+      name: user_agent
+      in: query
+      required: false
+      description: >-
+        Filter by user agent string (exact). Only ranges within the
+        detailed-log retention window have per-request data to filter.
+      schema:
+        type: string
+    StatsParamKeyFilterParam:
+      name: param_key
+      in: query
+      required: false
+      description: >-
+        Filter by captured query parameter name (exact). Combine with
+        param_value for a specific value; a bare key matches any value.
+      schema:
+        type: string
+    StatsParamValueFilterParam:
+      name: param_value
+      in: query
+      required: false
+      description: Parameter value matched together with param_key.
+      schema:
+        type: string
     AuditMessageParam:
       name: X-Audit-Message
       in: header

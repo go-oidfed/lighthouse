@@ -30,6 +30,46 @@ func NewStatsStorage(db *gorm.DB) *StatsStorage {
 	}
 }
 
+// applyStatsFilter narrows a request-log query by the given filter. Status
+// and IP match columns directly; the user agent matches via its FNV-1a index;
+// query parameters match inside the captured JSON object. No predicate is
+// added for zero/empty filter fields.
+func (s *StatsStorage) applyStatsFilter(q *gorm.DB, f stats.Filter) *gorm.DB {
+	if f.StatusCode != 0 {
+		q = q.Where("status_code = ?", f.StatusCode)
+	}
+	if f.ClientIP != "" {
+		q = q.Where("client_ip = ?", f.ClientIP)
+	}
+	if f.UserAgent != "" {
+		q = q.Where("user_agent_hash = ?", stats.HashUserAgent(f.UserAgent))
+	}
+	if f.ParamKey != "" {
+		keyJSON, _ := json.Marshal(f.ParamKey)
+		if f.ParamValue == "" {
+			// A bare key matches any value: `"key":` is unambiguous in the
+			// canonical JSON object (key spellings are always quoted).
+			q = s.whereParamsContain(q, string(keyJSON)+":")
+		} else {
+			valJSON, _ := json.Marshal(f.ParamValue)
+			q = s.whereParamsContain(q, string(keyJSON)+":"+string(valJSON))
+		}
+	}
+	return q
+}
+
+// whereParamsContain matches the canonical JSON spelling of a key/value pair
+// inside the captured query_params object. MySQL stores JSON natively and can
+// use JSON_CONTAINS; other drivers (SQLite, Postgres) fall back to a LIKE on
+// the JSON text.
+func (s *StatsStorage) whereParamsContain(q *gorm.DB, pair string) *gorm.DB {
+	if s.driver == "mysql" {
+		return q.Where("JSON_CONTAINS(query_params, ?)", pair)
+	}
+	like := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(pair)
+	return q.Where("query_params LIKE ? ESCAPE '\\'", "%"+like+"%")
+}
+
 // InsertBatch inserts multiple request logs in a single batch operation.
 func (s *StatsStorage) InsertBatch(entries []*stats.RequestLog) error {
 	if len(entries) == 0 {
@@ -46,7 +86,7 @@ func (s *StatsStorage) InsertBatch(entries []*stats.RequestLog) error {
 }
 
 // GetSummary returns overall statistics for the given time range.
-func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
+func (s *StatsStorage) GetSummary(from, to time.Time, f stats.Filter) (*stats.Summary, error) {
 	var summary stats.Summary
 
 	// Get total counts
@@ -56,12 +96,14 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 		AvgLatency    float64
 	}
 
-	err := s.db.Model(&stats.RequestLog{}).
+	query := s.db.Model(&stats.RequestLog{}).
 		Select("COUNT(*) as total_requests, "+
 			"SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) as total_errors, "+
 			"AVG(duration_ms) as avg_latency").
-		Where("timestamp BETWEEN ? AND ?", from, to).
-		Scan(&result).Error
+		Where("timestamp BETWEEN ? AND ?", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err := query.Scan(&result).Error
 	if err != nil {
 		return nil, err
 	}
@@ -79,11 +121,13 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 		UniqueClients    int64
 		UniqueUserAgents int64
 	}
-	err = s.db.Model(&stats.RequestLog{}).
+	query = s.db.Model(&stats.RequestLog{}).
 		Select("COUNT(DISTINCT client_ip) as unique_clients, "+
 			"COUNT(DISTINCT user_agent_hash) as unique_user_agents").
-		Where("timestamp BETWEEN ? AND ?", from, to).
-		Scan(&uniqueCounts).Error
+		Where("timestamp BETWEEN ? AND ?", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err = query.Scan(&uniqueCounts).Error
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +135,7 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 	summary.UniqueUserAgents = uniqueCounts.UniqueUserAgents
 
 	// Get latency percentiles
-	latency, err := s.GetLatencyPercentiles(from, to, "")
+	latency, err := s.GetLatencyPercentiles(from, to, "", f)
 	if err == nil && latency != nil {
 		summary.P50LatencyMs = latency.P50Ms
 		summary.P95LatencyMs = latency.P95Ms
@@ -103,10 +147,12 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 		StatusCode int
 		Count      int64
 	}
-	err = s.db.Model(&stats.RequestLog{}).
+	query = s.db.Model(&stats.RequestLog{}).
 		Select("status_code, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ?", from, to).
-		Group("status_code").
+		Where("timestamp BETWEEN ? AND ?", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err = query.Group("status_code").
 		Scan(&statusCounts).Error
 	if err != nil {
 		return nil, err
@@ -122,10 +168,12 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 		Endpoint string
 		Count    int64
 	}
-	err = s.db.Model(&stats.RequestLog{}).
+	query = s.db.Model(&stats.RequestLog{}).
 		Select("endpoint, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ?", from, to).
-		Group("endpoint").
+		Where("timestamp BETWEEN ? AND ?", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err = query.Group("endpoint").
 		Scan(&endpointCounts).Error
 	if err != nil {
 		return nil, err
@@ -140,7 +188,7 @@ func (s *StatsStorage) GetSummary(from, to time.Time) (*stats.Summary, error) {
 }
 
 // GetTopEndpoints returns the top endpoints by request count.
-func (s *StatsStorage) GetTopEndpoints(from, to time.Time, limit int) ([]stats.TopEntry, error) {
+func (s *StatsStorage) GetTopEndpoints(from, to time.Time, f stats.Filter, limit int) ([]stats.TopEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -150,10 +198,12 @@ func (s *StatsStorage) GetTopEndpoints(from, to time.Time, limit int) ([]stats.T
 		Count    int64
 	}
 
-	err := s.db.Model(&stats.RequestLog{}).
+	query := s.db.Model(&stats.RequestLog{}).
 		Select("endpoint, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ?", from, to).
-		Group("endpoint").
+		Where("timestamp BETWEEN ? AND ?", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err := query.Group("endpoint").
 		Order("count DESC").
 		Limit(limit).
 		Scan(&results).Error
@@ -169,7 +219,7 @@ func (s *StatsStorage) GetTopEndpoints(from, to time.Time, limit int) ([]stats.T
 }
 
 // GetTopUserAgents returns the top user agents by request count.
-func (s *StatsStorage) GetTopUserAgents(from, to time.Time, limit int) ([]stats.TopEntry, error) {
+func (s *StatsStorage) GetTopUserAgents(from, to time.Time, f stats.Filter, limit int) ([]stats.TopEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -179,10 +229,12 @@ func (s *StatsStorage) GetTopUserAgents(from, to time.Time, limit int) ([]stats.
 		Count     int64
 	}
 
-	err := s.db.Model(&stats.RequestLog{}).
+	query := s.db.Model(&stats.RequestLog{}).
 		Select("user_agent, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ? AND user_agent != ''", from, to).
-		Group("user_agent").
+		Where("timestamp BETWEEN ? AND ? AND user_agent != ''", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err := query.Group("user_agent").
 		Order("count DESC").
 		Limit(limit).
 		Scan(&results).Error
@@ -198,7 +250,7 @@ func (s *StatsStorage) GetTopUserAgents(from, to time.Time, limit int) ([]stats.
 }
 
 // GetTopClients returns the top client IPs by request count.
-func (s *StatsStorage) GetTopClients(from, to time.Time, limit int) ([]stats.TopEntry, error) {
+func (s *StatsStorage) GetTopClients(from, to time.Time, f stats.Filter, limit int) ([]stats.TopEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -208,10 +260,12 @@ func (s *StatsStorage) GetTopClients(from, to time.Time, limit int) ([]stats.Top
 		Count    int64
 	}
 
-	err := s.db.Model(&stats.RequestLog{}).
+	query := s.db.Model(&stats.RequestLog{}).
 		Select("client_ip, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ? AND client_ip != ''", from, to).
-		Group("client_ip").
+		Where("timestamp BETWEEN ? AND ? AND client_ip != ''", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err := query.Group("client_ip").
 		Order("count DESC").
 		Limit(limit).
 		Scan(&results).Error
@@ -227,7 +281,7 @@ func (s *StatsStorage) GetTopClients(from, to time.Time, limit int) ([]stats.Top
 }
 
 // GetTopCountries returns the top countries by request count.
-func (s *StatsStorage) GetTopCountries(from, to time.Time, limit int) ([]stats.TopEntry, error) {
+func (s *StatsStorage) GetTopCountries(from, to time.Time, f stats.Filter, limit int) ([]stats.TopEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -237,10 +291,12 @@ func (s *StatsStorage) GetTopCountries(from, to time.Time, limit int) ([]stats.T
 		Count       int64
 	}
 
-	err := s.db.Model(&stats.RequestLog{}).
+	query := s.db.Model(&stats.RequestLog{}).
 		Select("country_code, COUNT(*) as count").
-		Where("timestamp BETWEEN ? AND ? AND country_code != ''", from, to).
-		Group("country_code").
+		Where("timestamp BETWEEN ? AND ? AND country_code != ''", from, to)
+	query = s.applyStatsFilter(query, f)
+
+	err := query.Group("country_code").
 		Order("count DESC").
 		Limit(limit).
 		Scan(&results).Error
@@ -256,7 +312,7 @@ func (s *StatsStorage) GetTopCountries(from, to time.Time, limit int) ([]stats.T
 }
 
 // GetTopQueryParams returns the top query parameter values for an endpoint.
-func (s *StatsStorage) GetTopQueryParams(from, to time.Time, endpoint string, limit int) ([]stats.TopEntry, error) {
+func (s *StatsStorage) GetTopQueryParams(from, to time.Time, endpoint string, f stats.Filter, limit int) ([]stats.TopEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -272,6 +328,7 @@ func (s *StatsStorage) GetTopQueryParams(from, to time.Time, endpoint string, li
 	if endpoint != "" {
 		query = query.Where("endpoint = ?", endpoint)
 	}
+	query = s.applyStatsFilter(query, f)
 
 	// Limit to a reasonable sample to avoid memory issues
 	err := query.Limit(10000).Find(&logs).Error
@@ -314,7 +371,7 @@ func (s *StatsStorage) GetTopQueryParams(from, to time.Time, endpoint string, li
 }
 
 // GetTimeSeries returns time series data for the given time range.
-func (s *StatsStorage) GetTimeSeries(from, to time.Time, endpoint string, interval stats.Interval) ([]stats.TimeSeriesPoint, error) {
+func (s *StatsStorage) GetTimeSeries(from, to time.Time, endpoint string, f stats.Filter, interval stats.Interval) ([]stats.TimeSeriesPoint, error) {
 	// Build the date truncation based on driver and interval
 	var truncExpr string
 	switch s.driver {
@@ -347,6 +404,7 @@ func (s *StatsStorage) GetTimeSeries(from, to time.Time, endpoint string, interv
 	if endpoint != "" {
 		query = query.Where("endpoint = ?", endpoint)
 	}
+	query = s.applyStatsFilter(query, f)
 
 	err := query.Group("bucket").
 		Order("bucket ASC").
@@ -479,7 +537,7 @@ func (*StatsStorage) sqliteDateTrunc(interval stats.Interval) string {
 }
 
 // GetLatencyPercentiles calculates latency percentiles for the given time range.
-func (s *StatsStorage) GetLatencyPercentiles(from, to time.Time, endpoint string) (*stats.LatencyStats, error) {
+func (s *StatsStorage) GetLatencyPercentiles(from, to time.Time, endpoint string, f stats.Filter) (*stats.LatencyStats, error) {
 	// Fetch all durations and calculate percentiles in Go
 	// This is more portable across databases than using DB-specific percentile functions
 	var durations []int
@@ -492,6 +550,7 @@ func (s *StatsStorage) GetLatencyPercentiles(from, to time.Time, endpoint string
 		query = query.Where("endpoint = ?", endpoint)
 	}
 
+	query = s.applyStatsFilter(query, f)
 	// Limit to reasonable sample
 	err := query.Limit(100000).Pluck("duration_ms", &durations).Error
 	if err != nil {
