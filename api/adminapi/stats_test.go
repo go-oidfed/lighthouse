@@ -116,7 +116,7 @@ func (m *mockStatsStorageBackend) ExportJSON(from, to time.Time, w io.Writer) er
 func setupStatsTestApp(t *testing.T, store model.StatsStorageBackend) *fiber.App {
 	t.Helper()
 	app := fiber.New()
-	NewStatsAPI(store).RegisterRoutes(app.Group("/stats"))
+	NewStatsAPI(store, 0, 0).RegisterRoutes(app.Group("/stats"))
 	return app
 }
 

@@ -498,7 +498,9 @@ func initAdminAPI(
 				Header: admin.ActorHeader,
 				Source: adminapi.ActorSource(admin.ActorSource),
 			},
-			SessionTTL: admin.SessionTTL,
+			SessionTTL:                   admin.SessionTTL,
+			StatsDetailedRetentionDays:   admin.StatsDetailedRetentionDays,
+			StatsAggregatedRetentionDays: admin.StatsAggregatedRetentionDays,
 			EnrollChecker: func() adminapi.EnrollChecker {
 				return entity.enrollChecker
 			},
@@ -901,6 +903,10 @@ type AdminAPIOptions struct {
 	// SessionTTL is the lifetime of a session token issued by POST /login.
 	// Zero uses the default (8 hours).
 	SessionTTL time.Duration
+	// StatsDetailedRetentionDays / StatsAggregatedRetentionDays are exposed to
+	// clients via GET /stats/retention. Zero uses the defaults (90/365).
+	StatsDetailedRetentionDays   int
+	StatsAggregatedRetentionDays int
 }
 
 // toVersionModes converts a list of admin API version names (each "v1" or

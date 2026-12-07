@@ -96,6 +96,12 @@ type Options struct {
 	// SessionTTL is the lifetime of a session token issued by POST /login.
 	// Zero uses the default (8 hours). Not used when Tokens is nil.
 	SessionTTL time.Duration
+	// StatsDetailedRetentionDays / StatsAggregatedRetentionDays expose the
+	// stats retention config via GET /stats/retention so clients know which
+	// ranges are backed by per-request logs (filterable) vs daily rollups.
+	// Zero values make NewStatsAPI fall back to the defaults.
+	StatsDetailedRetentionDays   int
+	StatsAggregatedRetentionDays int
 	// EnrollChecker, when set, is read lazily at each /enroll-check request
 	// and returns the entity checker the enroll endpoint is configured with
 	// (nil when none). Timeout/concurrency bounds live in the handler.
@@ -108,6 +114,14 @@ func (o *Options) sessionTTL() time.Duration {
 		return 0
 	}
 	return o.SessionTTL
+}
+
+// statsRetentionDays returns the configured stats retention (nil-safe).
+func (o *Options) statsRetentionDays() (int, int) {
+	if o == nil {
+		return 0, 0
+	}
+	return o.StatsDetailedRetentionDays, o.StatsAggregatedRetentionDays
 }
 
 // trustMarkCacheInvalidator returns the configured trust mark cache invalidator (nil-safe).
@@ -338,7 +352,8 @@ func registerAPI(
 	// Stats API (if stats storage is available) — mounted on both versions;
 	// the v2 spec documents /stats under /api/admin/v2.
 	if storages.Stats != nil {
-		statsAPI := NewStatsAPI(storages.Stats)
+		detailedDays, aggregatedDays := opts.statsRetentionDays()
+		statsAPI := NewStatsAPI(storages.Stats, detailedDays, aggregatedDays)
 		statsAPI.RegisterRoutes(r.Group("/stats"))
 	}
 	return nil

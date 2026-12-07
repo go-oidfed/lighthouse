@@ -3558,6 +3558,24 @@ paths:
                     $ref: '#/components/schemas/StatsSummary'
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/admin/v2/stats/retention:
+    get:
+      tags:
+        - Statistics
+      summary: Stats data retention periods
+      operationId: getStatsRetention
+      description: >-
+        Reports how long per-request logs and daily aggregates are kept, so
+        clients know which ranges support exact (request-level) filtering.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsRetention'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/admin/v2/stats/top/endpoints:
     get:
       tags:
@@ -6372,6 +6390,20 @@ components:
             New serialized privilege list "name[:ro|rw],..."; empty clears the
             grants (back to full admin). Omit to leave unchanged. Requires the
             users:rw privilege.
+    StatsRetention:
+      type: object
+      properties:
+        detailed_days:
+          type: integer
+          description: >-
+            Days of per-request logs retained. Only ranges inside this window
+            can be filtered exactly (by status, user agent, IP, query
+            parameter). Older ranges are covered by daily rollups only.
+        aggregated_days:
+          type: integer
+          description: >-
+            Days of daily aggregated statistics retained; data older than this
+            is purged entirely.
     StatsSummary:
       type: object
       properties:

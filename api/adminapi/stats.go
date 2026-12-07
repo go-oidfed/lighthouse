@@ -11,12 +11,21 @@ import (
 
 // StatsAPI provides REST endpoints for querying statistics.
 type StatsAPI struct {
-	storage model.StatsStorageBackend
+	storage        model.StatsStorageBackend
+	detailedDays   int
+	aggregatedDays int
 }
 
-// NewStatsAPI creates a new stats API instance.
-func NewStatsAPI(storage model.StatsStorageBackend) *StatsAPI {
-	return &StatsAPI{storage: storage}
+// NewStatsAPI creates a new stats API instance. Retention days fall back to
+// the defaults (90 detailed / 365 aggregated) when zero.
+func NewStatsAPI(storage model.StatsStorageBackend, detailedDays, aggregatedDays int) *StatsAPI {
+	if detailedDays <= 0 {
+		detailedDays = 90
+	}
+	if aggregatedDays <= 0 {
+		aggregatedDays = 365
+	}
+	return &StatsAPI{storage: storage, detailedDays: detailedDays, aggregatedDays: aggregatedDays}
 }
 
 // RegisterRoutes registers all stats routes under the given router group.
@@ -31,6 +40,18 @@ func (api *StatsAPI) RegisterRoutes(r fiber.Router) {
 	r.Get("/latency", api.getLatency)
 	r.Get("/daily", api.getDailyStats)
 	r.Get("/export", api.export)
+	// Retention lets clients know which windows are backed by per-request
+	// logs (detailed, filterable) versus daily rollups (aggregated only).
+	r.Get("/retention", api.getRetention)
+}
+
+// getRetention returns the configured stats retention periods.
+// GET /stats/retention
+func (api *StatsAPI) getRetention(c fiber.Ctx) error {
+	return c.JSON(fiber.Map{
+		"detailed_days":   api.detailedDays,
+		"aggregated_days": api.aggregatedDays,
+	})
 }
 
 // parseTimeRange extracts from/to time parameters from the request.
