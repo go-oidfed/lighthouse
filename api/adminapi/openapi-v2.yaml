@@ -1050,6 +1050,8 @@ paths:
       requestBody:
         description: >-
           Partially update a trust mark configuration. Only provided fields will be updated.
+          `trust_mark_type` renames the trust mark (409 if another trust mark already uses
+          the new type; an empty string keeps the current type).
         content:
           application/json:
             schema:
@@ -1070,6 +1072,10 @@ paths:
                   min_lifetime: 3600
                   refresh_grace_period: 86400
                   refresh_rate_limit: 300
+              rename_type:
+                summary: Rename the trust mark type
+                value:
+                  trust_mark_type: https://example.org/trust-mark-types/op-v2
               update_self_issuance:
                 summary: Update self-issuance spec
                 value:
@@ -5637,6 +5643,12 @@ components:
       description: Data to update a trust mark.
       type: object
       properties:
+        trust_mark_type:
+          type: string
+          description: >-
+            Renames the trust mark type. The record is addressed by its current id or type;
+            an empty string keeps the current type. Returns 409 if another trust mark
+            already uses the new type.
         trust_mark_issuer:
           type: string
           description: The issuer of the trust mark.

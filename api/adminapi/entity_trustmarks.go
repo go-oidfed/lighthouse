@@ -40,6 +40,7 @@ func registerEntityTrustMarks(
 	basePath string,
 	store model.PublishedTrustMarksStore,
 	configInvalidator TrustMarkConfigInvalidator,
+	legacy bool, // true = v1 admin API: PATCH predates trust_mark_type rename
 ) {
 	g := r.Group(basePath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
@@ -116,6 +117,12 @@ func registerEntityTrustMarks(
 			var req model.UpdateTrustMark
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+			}
+			if legacy {
+				// trust_mark_type rename is a v2-only extension; on v1 ignore
+				// the field to keep the legacy contract unchanged (it was
+				// previously silently dropped by the binder).
+				req.TrustMarkType = nil
 			}
 			id := c.Params("trustMarkID")
 			before, _ := store.Get(id)

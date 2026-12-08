@@ -150,6 +150,22 @@ func (s *PublishedTrustMarksStorage) Patch(ident string, patch model.UpdateTrust
 	}
 
 	// Apply only non-nil fields
+	if patch.TrustMarkType != nil {
+		// trust_mark_type may be renamed via PATCH; an empty string keeps the
+		// current type (mirrors Update). Renaming onto another record's type
+		// is rejected, like Update.
+		newType := *patch.TrustMarkType
+		if newType == "" {
+			newType = item.TrustMarkType
+		}
+		if newType != item.TrustMarkType {
+			var existing model.PublishedTrustMark
+			if err := s.db.Where("trust_mark_type = ? AND id != ?", newType, item.ID).First(&existing).Error; err == nil {
+				return nil, model.AlreadyExistsError("trust mark with this type already exists")
+			}
+			item.TrustMarkType = newType
+		}
+	}
 	if patch.TrustMarkIssuer != nil {
 		item.TrustMarkIssuer = *patch.TrustMarkIssuer
 	}

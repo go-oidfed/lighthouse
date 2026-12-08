@@ -314,7 +314,7 @@ func registerAPI(
 	if opts != nil {
 		trustMarkInvalidator = opts.TrustMarkConfigInvalidator
 	}
-	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator)
+	registerEntityTrustMarks(r, paths.ECTrustMarks, storages.PublishedTrustMarks, trustMarkInvalidator, mountLegacyOnly)
 	// Subordinates - all handlers registered via single entry point (with transaction support)
 	RegisterSubordinateHandlers(r, paths, storages, fedEntity, ctrl, mountLegacyOnly)
 	// Enroll check: preview the enroll entity checker's decision for a

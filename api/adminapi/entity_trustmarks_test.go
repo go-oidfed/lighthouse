@@ -68,7 +68,7 @@ func setupEntityTrustMarksTestApp(
 	configInvalidator TrustMarkConfigInvalidator,
 ) *fiber.App {
 	app := fiber.New()
-	registerEntityTrustMarks(app, "/entity-configuration/trust-marks", store, configInvalidator)
+	registerEntityTrustMarks(app, "/entity-configuration/trust-marks", store, configInvalidator, false)
 	return app
 }
 
@@ -595,6 +595,44 @@ func TestEntityTrustMarksUpdate(t *testing.T) {
 	)
 }
 
+// TestEntityTrustMarksV1PatchIgnoresTrustMarkType ensures the legacy v1 PATCH
+// contract is unchanged: trust_mark_type rename is v2-only, so v1 drops the
+// field before it reaches the store.
+func TestEntityTrustMarksV1PatchIgnoresTrustMarkType(t *testing.T) {
+	invalidator := &mockTrustMarkConfigInvalidator{}
+	setEntityConfigurationCache(t, []byte("cached-entity-config"))
+	var gotInput smodel.UpdateTrustMark
+	app := fiber.New()
+	registerEntityTrustMarks(
+		app,
+		"/entity-configuration/trust-marks",
+		&mockPublishedTrustMarksStore{
+			patchFn: func(ident string, item smodel.UpdateTrustMark) (*smodel.PublishedTrustMark, error) {
+				gotInput = item
+				return &smodel.PublishedTrustMark{ID: 9, TrustMarkType: "https://tm.example/orig"}, nil
+			},
+		},
+		invalidator,
+		true, // legacy = v1
+	)
+
+	req := httptest.NewRequest(
+		http.MethodPatch,
+		"/entity-configuration/trust-marks/9",
+		strings.NewReader(`{"trust_mark_type":"https://tm.example/renamed"}`),
+	)
+	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	resp, bodyBytes := doRequest(t, app, req)
+	requireStatus(t, resp, bodyBytes, http.StatusOK)
+
+	if gotInput.TrustMarkType != nil {
+		t.Fatalf("v1 PATCH must ignore trust_mark_type, got %+v", gotInput)
+	}
+	if invalidator.calls != 1 {
+		t.Fatalf("expected invalidator to be called once, got %d", invalidator.calls)
+	}
+}
+
 // TestEntityTrustMarksPatch must NOT use t.Parallel().
 // It uses the global entity configuration cache via setEntityConfigurationCache.
 func TestEntityTrustMarksPatch(t *testing.T) {
@@ -643,6 +681,55 @@ func TestEntityTrustMarksPatch(t *testing.T) {
 				t.Fatalf("unexpected patch refresh input: %+v", gotInput)
 			}
 			if got.TrustMarkIssuer != *gotInput.TrustMarkIssuer || !got.Refresh {
+				t.Fatalf("unexpected response payload: %+v", got)
+			}
+			if invalidator.calls != 1 {
+				t.Fatalf("expected invalidator to be called once, got %d", invalidator.calls)
+			}
+			requireEntityConfigurationCache(t, false, nil)
+		},
+	)
+
+	t.Run(
+		"TrustMarkTypeRenamePassedThrough", func(t *testing.T) {
+			invalidator := &mockTrustMarkConfigInvalidator{}
+			var gotID string
+			var gotInput smodel.UpdateTrustMark
+			setEntityConfigurationCache(t, cacheValue)
+			app := setupEntityTrustMarksTestApp(
+				&mockPublishedTrustMarksStore{
+					patchFn: func(ident string, item smodel.UpdateTrustMark) (*smodel.PublishedTrustMark, error) {
+						gotID = ident
+						gotInput = item
+						return &smodel.PublishedTrustMark{
+							ID:              9,
+							TrustMarkType:   *item.TrustMarkType,
+							TrustMarkIssuer: "https://issuer.example",
+						}, nil
+					},
+				}, invalidator,
+			)
+
+			req := httptest.NewRequest(
+				http.MethodPatch,
+				"/entity-configuration/trust-marks/9",
+				strings.NewReader(`{"trust_mark_type":"https://tm.example/renamed"}`),
+			)
+			req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+			resp, body := doRequest(t, app, req)
+			requireStatus(t, resp, body, http.StatusOK)
+
+			var got smodel.PublishedTrustMark
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("failed to unmarshal response: %v", err)
+			}
+			if gotID != "9" {
+				t.Fatalf("expected trust mark id %q, got %q", "9", gotID)
+			}
+			if gotInput.TrustMarkType == nil || *gotInput.TrustMarkType != "https://tm.example/renamed" {
+				t.Fatalf("unexpected patch trust_mark_type input: %+v", gotInput)
+			}
+			if got.TrustMarkType != *gotInput.TrustMarkType {
 				t.Fatalf("unexpected response payload: %+v", got)
 			}
 			if invalidator.calls != 1 {
