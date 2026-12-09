@@ -34,11 +34,13 @@ type AddTrustAnchor struct {
 }
 
 // PatchTrustAnchor is the merge-patch (RFC 7386) payload for a TrustAnchor.
-// Identity (entity_id) cannot be changed via PATCH.
+// `entity_id` was previously not changeable via PATCH (v1); on v2 it renames
+// the trust anchor.
 type PatchTrustAnchor struct {
-	JWKS             *JWKS  `json:"jwks,omitempty"`
-	EnableJWKSUpdate *bool  `json:"enable_jwks_update,omitempty"`
-	KeyPollInterval  *int64 `json:"key_poll_interval,omitempty"`
+	EntityID         *string `json:"entity_id,omitempty"`
+	JWKS             *JWKS   `json:"jwks,omitempty"`
+	EnableJWKSUpdate *bool   `json:"enable_jwks_update,omitempty"`
+	KeyPollInterval  *int64  `json:"key_poll_interval,omitempty"`
 }
 
 // TrustAnchorStore is the storage interface for trust anchors

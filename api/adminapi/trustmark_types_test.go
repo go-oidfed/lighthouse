@@ -148,7 +148,7 @@ func setupTrustMarkTypesApp(t *testing.T, typesStore model.TrustMarkTypesStore) 
 			return fn(&model.Backends{TrustMarkTypes: typesStore})
 		},
 	}
-	registerTrustMarkTypes(app, backends)
+	registerTrustMarkTypes(app, backends, false)
 	return app
 }
 
@@ -1129,4 +1129,40 @@ func TestTrustMarkTypesHandlers_Patch(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, respBody = doRequest(t, app, req)
 	assertStatus(t, resp, respBody, http.StatusNotFound)
+}
+
+// TestTrustMarkTypesHandlers_PatchRenameV2 verifies PATCH trust_mark_type
+// renames the type on the v2 API, with a 409 on collision.
+func TestTrustMarkTypesHandlers_PatchRenameV2(t *testing.T) {
+	t.Parallel()
+	store := newTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+	if _, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "rename-type"}); err != nil {
+		t.Fatalf("seed type: %v", err)
+	}
+	if _, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "taken-type"}); err != nil {
+		t.Fatalf("seed taken type: %v", err)
+	}
+	app := setupTrustMarkTypesApp(t, typesStore)
+
+	// Collision → 409.
+	req := httptest.NewRequest("PATCH", "/trust-marks/types/rename-type", strings.NewReader(`{"trust_mark_type":"taken-type"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	assertStatus(t, resp, respBody, http.StatusConflict)
+
+	// Rename to a free value → 200 and persisted.
+	req = httptest.NewRequest("PATCH", "/trust-marks/types/rename-type", strings.NewReader(`{"trust_mark_type":"renamed-type"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody = doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	if !strings.Contains(string(respBody), `"trust_mark_type":"renamed-type"`) {
+		t.Errorf("response must carry the renamed identity, got %s", respBody)
+	}
+	if _, err := typesStore.Get("rename-type"); err == nil {
+		t.Error("old identity must no longer resolve")
+	}
+	if got, err := typesStore.Get("renamed-type"); err != nil || got.TrustMarkType != "renamed-type" {
+		t.Errorf("renamed type not persisted: got=%+v err=%v", got, err)
+	}
 }

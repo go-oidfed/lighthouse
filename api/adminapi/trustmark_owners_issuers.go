@@ -16,6 +16,7 @@ import (
 type trustMarkOwnersHandlers struct {
 	owners model.TrustMarkOwnersStore
 	types  model.TrustMarkTypesStore
+	legacy bool
 }
 
 func (h *trustMarkOwnersHandlers) list(c fiber.Ctx) error {
@@ -81,6 +82,7 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 func (h *trustMarkOwnersHandlers) patch(c fiber.Ctx) error {
 	ownerID := c.Params("ownerID")
 	var pb struct {
+		EntityID       *string        `json:"entity_id"`
 		Description    patchJSONValue `json:"description"`
 		JWKS           patchJSONValue `json:"jwks"`
 		TrustMarkTypes *[]string      `json:"trust_mark_types"`
@@ -98,12 +100,18 @@ func (h *trustMarkOwnersHandlers) patch(c fiber.Ctx) error {
 	}
 	before, _ := h.owners.Get(ownerID)
 	var item *model.TrustMarkOwner
-	item, err = h.owners.Patch(
-		ownerID, model.PatchTrustMarkOwner{Description: desc, JWKS: jwks},
-	)
+	req := model.PatchTrustMarkOwner{Description: desc, JWKS: jwks}
+	if !h.legacy && pb.EntityID != nil {
+		// entity_id rename is a v2-only extension; ignored on v1.
+		req.EntityID = pb.EntityID
+	}
+	item, err = h.owners.Patch(ownerID, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
+		}
+		if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
+			return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -215,6 +223,7 @@ func (h *trustMarkOwnersHandlers) loadTrustMarkTypes(ids []uint) ([]model.TrustM
 type globalTrustMarkIssuersHandlers struct {
 	issuers model.TrustMarkIssuersStore
 	types   model.TrustMarkTypesStore
+	legacy  bool
 }
 
 func (h *globalTrustMarkIssuersHandlers) list(c fiber.Ctx) error {
@@ -288,6 +297,7 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 func (h *globalTrustMarkIssuersHandlers) patch(c fiber.Ctx) error {
 	issuerID := c.Params("issuerID")
 	var pb struct {
+		Issuer         *string        `json:"issuer"`
 		Description    patchJSONValue `json:"description"`
 		TrustMarkTypes *[]string      `json:"trust_mark_types"`
 	}
@@ -299,10 +309,18 @@ func (h *globalTrustMarkIssuersHandlers) patch(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
 	}
 	before, _ := h.issuers.Get(issuerID)
-	item, err := h.issuers.Patch(issuerID, model.PatchTrustMarkIssuer{Description: desc})
+	req := model.PatchTrustMarkIssuer{Description: desc}
+	if !h.legacy && pb.Issuer != nil {
+		// issuer rename is a v2-only extension; ignored on v1.
+		req.Issuer = pb.Issuer
+	}
+	item, err := h.issuers.Patch(issuerID, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
+		}
+		if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
+			return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -411,13 +429,14 @@ func (h *globalTrustMarkIssuersHandlers) loadTrustMarkTypes(ids []uint) ([]model
 }
 
 // registerTrustMarkOwners registers trust mark owner endpoints.
-func registerTrustMarkOwners(r fiber.Router, owners model.TrustMarkOwnersStore, types model.TrustMarkTypesStore) {
+func registerTrustMarkOwners(r fiber.Router, owners model.TrustMarkOwnersStore, types model.TrustMarkTypesStore, legacy bool) {
 	g := r.Group("/trust-marks/owners")
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	h := &trustMarkOwnersHandlers{
 		owners: owners,
 		types:  types,
+		legacy: legacy,
 	}
 
 	g.Get("/", h.list)
@@ -434,13 +453,14 @@ func registerTrustMarkOwners(r fiber.Router, owners model.TrustMarkOwnersStore, 
 }
 
 // registerTrustMarkIssuers registers trust mark issuer endpoints.
-func registerTrustMarkIssuers(r fiber.Router, issuers model.TrustMarkIssuersStore, types model.TrustMarkTypesStore) {
+func registerTrustMarkIssuers(r fiber.Router, issuers model.TrustMarkIssuersStore, types model.TrustMarkTypesStore, legacy bool) {
 	g := r.Group("/trust-marks/issuers")
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	h := &globalTrustMarkIssuersHandlers{
 		issuers: issuers,
 		types:   types,
+		legacy:  legacy,
 	}
 
 	g.Get("/", h.list)

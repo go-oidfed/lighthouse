@@ -404,7 +404,13 @@ func (s *TrustMarkTypesStorage) Patch(ident string, req model.PatchTrustMarkType
 	if req.Description != nil {
 		item.Description = *req.Description
 	}
+	if req.TrustMarkType != nil {
+		item.TrustMarkType = *req.TrustMarkType
+	}
 	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust mark type already exists")
+		}
 		return nil, errors.Wrap(err, "trust_mark_types: patch failed")
 	}
 	return item, nil
@@ -882,7 +888,13 @@ func (s *TrustMarkOwnersStorage) Patch(ident string, req model.PatchTrustMarkOwn
 			item.JWKS = *req.JWKS
 		}
 	}
+	if req.EntityID != nil {
+		item.EntityID = *req.EntityID
+	}
 	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust mark owner already exists")
+		}
 		return nil, errors.Wrap(err, "trust_mark_owners: patch failed")
 	}
 	return item, nil
@@ -1089,7 +1101,13 @@ func (s *TrustMarkIssuersStorage) Patch(ident string, req model.PatchTrustMarkIs
 	if req.Description != nil {
 		item.Description = *req.Description
 	}
+	if req.Issuer != nil {
+		item.Issuer = *req.Issuer
+	}
 	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust mark issuer already exists")
+		}
 		return nil, errors.Wrap(err, "trust_mark_issuers: patch failed")
 	}
 	return item, nil

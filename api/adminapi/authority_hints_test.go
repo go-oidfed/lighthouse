@@ -60,7 +60,7 @@ func setupAuthorityHintsTestApp(t *testing.T, store smodel.AuthorityHintsStore, 
 	if len(applyHook) > 0 {
 		hook = applyHook[0]
 	}
-	registerAuthorityHints(app, "/entity-configuration/authority-hints", store, hook)
+	registerAuthorityHints(app, "/entity-configuration/authority-hints", store, hook, false)
 	return app
 }
 
@@ -607,6 +607,34 @@ func TestAuthorityHintsPatch(t *testing.T) {
 		}
 		if gotPatch["description"] != "new" {
 			t.Fatalf("unexpected description in patch: %v", gotPatch["description"])
+		}
+	})
+
+	t.Run("EntityIDRenamePassedThrough", func(t *testing.T) {
+		var gotPatch map[string]any
+		var gotID string
+		setEntityConfigurationCache(t, cacheValue)
+		app := setupAuthorityHintsTestApp(t, &mockAuthorityHintsStore{
+			patchFn: func(ident string, patch map[string]any) (*smodel.AuthorityHint, error) {
+				gotID = ident
+				gotPatch = patch
+				return &smodel.AuthorityHint{ID: 7, EntityID: "https://renamed.example"}, nil
+			},
+		})
+
+		req := httptest.NewRequest(
+			http.MethodPatch,
+			"/entity-configuration/authority-hints/7",
+			strings.NewReader(`{"entity_id":"https://renamed.example"}`),
+		)
+		req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		resp, body := doRequest(t, app, req)
+		requireStatus(t, resp, body, http.StatusOK)
+		if gotID != "7" {
+			t.Fatalf("expected id %q, got %q", "7", gotID)
+		}
+		if gotPatch["entity_id"] != "https://renamed.example" {
+			t.Fatalf("expected entity_id in patch, got %v", gotPatch)
 		}
 	})
 

@@ -15,7 +15,7 @@ import (
 // update, delete) so that outbound JWKS-sync hooks can be re-attached at
 // runtime; a non-nil error is logged but does not fail the already-persisted
 // request.
-func registerAuthorityHints(r fiber.Router, basePath string, store model.AuthorityHintsStore, applyHook func() error) {
+func registerAuthorityHints(r fiber.Router, basePath string, store model.AuthorityHintsStore, applyHook func() error, legacy bool) {
 	g := r.Group(basePath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
@@ -111,6 +111,11 @@ func registerAuthorityHints(r fiber.Router, basePath string, store model.Authori
 			var patch map[string]any
 			if err := c.Bind().Body(&patch); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+			}
+			if legacy {
+				// entity_id rename is a v2-only extension; on v1 drop the field
+				// to keep the legacy PATCH contract unchanged.
+				delete(patch, "entity_id")
 			}
 			before, _ := store.Get(c.Params("authorityHintID"))
 			item, err := store.Patch(c.Params("authorityHintID"), patch)

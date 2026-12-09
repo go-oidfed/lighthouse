@@ -13,6 +13,7 @@ import (
 // trustMarkTypesHandlers groups handlers for trust mark type endpoints.
 type trustMarkTypesHandlers struct {
 	storages model.Backends
+	legacy   bool
 }
 
 func (h *trustMarkTypesHandlers) store() model.TrustMarkTypesStore {
@@ -137,6 +138,7 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 	trustMarkTypeID := c.Params("trustMarkTypeID")
 	before, _ := h.store().Get(trustMarkTypeID)
 	var pb struct {
+		TrustMarkType    *string                     `json:"trust_mark_type"`
 		Description      patchJSONValue              `json:"description"`
 		TrustMarkIssuers *[]model.AddTrustMarkIssuer `json:"trust_mark_issuers"`
 		TrustMarkOwner   *model.AddTrustMarkOwner    `json:"trust_mark_owner"`
@@ -153,9 +155,14 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 		TrustMarkIssuers: pb.TrustMarkIssuers,
 		TrustMarkOwner:   pb.TrustMarkOwner,
 	}
+	if !h.legacy && pb.TrustMarkType != nil {
+		// trust_mark_type rename is a v2-only extension; ignored on v1.
+		p.TrustMarkType = pb.TrustMarkType
+	}
 
 	// Apply relation updates (owner, issuers) in a transaction, as PUT does.
-	// Update is deliberately not called: PATCH must not rename the type.
+	// On v2 PATCH may also rename the type (trust_mark_type); on v1 that field
+	// is ignored, so renaming still requires PUT.
 	var item *model.TrustMarkType
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
@@ -177,11 +184,15 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 		return h.handleTxError(c, err)
 	}
 
-	// Persist the scalar description separately (nil when absent; &"" when null).
-	if p.Description != nil {
+	// Persist the scalar description and/or rename separately (patch runs when
+	// either is present; `null` description is &"").
+	if p.Description != nil || p.TrustMarkType != nil {
 		if item, err = h.store().Patch(trustMarkTypeID, p); err != nil {
 			if _, ok := errors.AsType[model.NotFoundError](err); ok {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
+			}
+			if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
+				return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest("trust mark type already exists"))
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 		}
@@ -419,12 +430,12 @@ func (h *trustMarkOwnerHandlers) delete(c fiber.Ctx) error {
 }
 
 // registerTrustMarkTypes wires handlers for trust mark types, issuers, and owners.
-func registerTrustMarkTypes(r fiber.Router, storages model.Backends) {
+func registerTrustMarkTypes(r fiber.Router, storages model.Backends, legacy bool) {
 	store := storages.TrustMarkTypes
 	g := r.Group("/trust-marks/types")
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
-	typesH := &trustMarkTypesHandlers{storages: storages}
+	typesH := &trustMarkTypesHandlers{storages: storages, legacy: legacy}
 	issuersH := &trustMarkIssuersHandlers{store: store}
 	ownerH := &trustMarkOwnerHandlers{store: store}
 

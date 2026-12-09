@@ -38,6 +38,7 @@ type LighthouseController interface {
 type trustAnchorsHandlers struct {
 	store      model.TrustAnchorStore
 	controller LighthouseController
+	legacy     bool
 }
 
 func (h *trustAnchorsHandlers) list(c fiber.Ctx) error {
@@ -112,6 +113,7 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 
 func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 	var pb struct {
+		EntityID         *string        `json:"entity_id"`
 		JWKS             patchJSONValue `json:"jwks"`
 		EnableJWKSUpdate *bool          `json:"enable_jwks_update"`
 		KeyPollInterval  *int64         `json:"key_poll_interval"`
@@ -123,6 +125,10 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 		EnableJWKSUpdate: pb.EnableJWKSUpdate,
 		KeyPollInterval:  pb.KeyPollInterval,
 	}
+	if !h.legacy && pb.EntityID != nil {
+		// entity_id rename is a v2-only extension; ignored on v1.
+		req.EntityID = pb.EntityID
+	}
 	jwks, err := patchResolveJWKS(pb.JWKS)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
@@ -133,6 +139,9 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
+		}
+		if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
+			return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -202,7 +211,7 @@ func (h *trustAnchorsHandlers) syncRefresher(entityID string) {
 }
 
 // registerTrustAnchors registers trust anchor management endpoints.
-func registerTrustAnchors(r fiber.Router, store model.TrustAnchorStore, ctrl LighthouseController) {
+func registerTrustAnchors(r fiber.Router, store model.TrustAnchorStore, ctrl LighthouseController, legacy bool) {
 	if store == nil || ctrl == nil {
 		return
 	}
@@ -210,6 +219,7 @@ func registerTrustAnchors(r fiber.Router, store model.TrustAnchorStore, ctrl Lig
 	h := &trustAnchorsHandlers{
 		store:      store,
 		controller: ctrl,
+		legacy:     legacy,
 	}
 
 	g.Get("/", h.list)

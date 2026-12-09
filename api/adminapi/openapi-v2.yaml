@@ -4340,10 +4340,14 @@ components:
       description: >-
         Partial update for an authority hint (PATCH): only fields present in
         the body are changed; omitted fields are left untouched. `entity_id`
-        cannot be changed via PATCH — use PUT to rename. `jwks_sync: null`
-        clears syncing; `description: null` clears the description.
+        renames the hint (409 if another hint already uses the new value; null
+        is rejected). `jwks_sync: null` clears syncing; `description: null`
+        clears the description.
       type: object
       properties:
+        entity_id:
+          type: string
+          description: Renames the authority hint's entity ID (409 on collision).
         description:
           type: [string, "null"]
           description: Optional human-readable description for this AuthorityHint.
@@ -6146,6 +6150,9 @@ components:
       description: Partial fields to update on a trust mark issuer.
       type: object
       properties:
+        issuer:
+          type: string
+          description: Renames the issuer's identity (409 on collision with an existing issuer).
         description:
           type: [string, "null"]
           description: Optional human-readable description for this issuer.
@@ -6160,6 +6167,9 @@ components:
       description: Partial fields to update on a trust mark owner.
       type: object
       properties:
+        entity_id:
+          type: string
+          description: Renames the owner's entity ID (409 on collision with an existing owner).
         jwks:
           anyOf:
             - $ref: '#/components/schemas/Jwks'
@@ -6179,6 +6189,9 @@ components:
       description: Partial fields to update on a trust mark type.
       type: object
       properties:
+        trust_mark_type:
+          type: string
+          description: Renames the type's identity (409 on collision with an existing type).
         description:
           type: [string, "null"]
           description: Optional human-readable description for this TrustMarkType.
@@ -6262,6 +6275,9 @@ components:
       description: Partial fields to update on a trust anchor.
       type: object
       properties:
+        entity_id:
+          type: string
+          description: Renames the trust anchor's entity ID (409 on collision with an existing trust anchor).
         jwks:
           type: [object, "null"]
           description: Replaces the stored JWKS; null clears it.

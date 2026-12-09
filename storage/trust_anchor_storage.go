@@ -148,7 +148,13 @@ func (s *TrustAnchorStorage) Patch(ident string, p model.PatchTrustAnchor) (*mod
 	if p.KeyPollInterval != nil {
 		item.KeyPollInterval = *p.KeyPollInterval
 	}
+	if p.EntityID != nil {
+		item.EntityID = *p.EntityID
+	}
 	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust anchor already exists")
+		}
 		return nil, errors.Wrap(err, "trust_anchors: patch failed")
 	}
 	if p.JWKS != nil {

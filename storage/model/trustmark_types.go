@@ -46,8 +46,10 @@ type AddTrustMarkOwner struct {
 }
 
 // PatchTrustMarkOwner is the merge-patch (RFC 7386) payload for a
-// TrustMarkOwner. Identity (entity_id) cannot be changed via PATCH.
+// TrustMarkOwner. `entity_id` was previously not changeable via PATCH (v1);
+// on v2 it renames the owner.
 type PatchTrustMarkOwner struct {
+	EntityID    *string `json:"entity_id,omitempty"`
 	Description *string `json:"description,omitempty"`
 	JWKS        *JWKS   `json:"jwks,omitempty"`
 }
@@ -90,8 +92,10 @@ type AddTrustMarkType struct {
 }
 
 // PatchTrustMarkType is the merge-patch (RFC 7386) payload for a TrustMarkType.
-// Identity (trust_mark_type) cannot be changed via PATCH.
+// `trust_mark_type` was previously not changeable via PATCH (v1); on v2 it
+// renames the type.
 type PatchTrustMarkType struct {
+	TrustMarkType    *string               `json:"trust_mark_type,omitempty"`
 	Description      *string               `json:"description,omitempty"`
 	TrustMarkIssuers *[]AddTrustMarkIssuer `json:"trust_mark_issuers,omitempty"`
 	TrustMarkOwner   *AddTrustMarkOwner    `json:"trust_mark_owner,omitempty"`
@@ -131,8 +135,10 @@ type AddTrustMarkIssuer struct {
 }
 
 // PatchTrustMarkIssuer is the merge-patch (RFC 7386) payload for a
-// TrustMarkIssuer. Identity (issuer) cannot be changed via PATCH.
+// TrustMarkIssuer. `issuer` was previously not changeable via PATCH (v1); on
+// v2 it renames the issuer.
 type PatchTrustMarkIssuer struct {
+	Issuer      *string `json:"issuer,omitempty"`
 	Description *string `json:"description,omitempty"`
 }
 

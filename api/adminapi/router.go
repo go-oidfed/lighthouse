@@ -306,7 +306,7 @@ func registerAPI(
 	// Entity Configuration
 	registerEntityConfiguration(r, storages.AdditionalClaims, storages.KV, fedEntity, storages.PublishedTrustMarks, mountLegacyOnly)
 	// Authority Hints
-	registerAuthorityHints(r, paths.AuthorityHints, storages.AuthorityHints, opts.jwksUpdateHookApplier())
+	registerAuthorityHints(r, paths.AuthorityHints, storages.AuthorityHints, opts.jwksUpdateHookApplier(), mountLegacyOnly)
 	// Keys (with transaction support for key rotation)
 	registerKeys(r, keyManagement, storages.KV, storages, paths.Keys)
 	// Entity Configuration Trust Marks
@@ -327,17 +327,17 @@ func registerAPI(
 		registerEnrollCheck(r, storages, enrollChecker)
 	}
 	// Trust Mark Types and Issuance (with transaction support)
-	registerTrustMarkTypes(r, storages)
+	registerTrustMarkTypes(r, storages, mountLegacyOnly)
 	// Global Owners and Issuers
-	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes)
-	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes)
+	registerTrustMarkOwners(r, storages.TrustMarkOwners, storages.TrustMarkTypes, mountLegacyOnly)
+	registerTrustMarkIssuers(r, storages.TrustMarkIssuers, storages.TrustMarkTypes, mountLegacyOnly)
 	registerTrustMarkIssuance(r, storages.TrustMarkSpecs, opts.trustMarkCacheInvalidator())
 	// Issued trust mark instances list (iteration 6a) — v2 only.
 	if !mountLegacyOnly {
 		registerTrustMarkInstances(r, storages.TrustMarkInstances)
 	}
 	// Trust Anchors (TA repository management)
-	registerTrustAnchors(r, storages.TrustAnchors, ctrl)
+	registerTrustAnchors(r, storages.TrustAnchors, ctrl, mountLegacyOnly)
 	// Federation Endpoints (dynamic endpoint management)
 	registerFederationEndpoints(r, storages.FederationEndpoints, ctrl)
 	// Users management is mounted on both API versions (v2 gained it for the

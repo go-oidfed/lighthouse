@@ -46,7 +46,7 @@ func setupTrustAnchorAppWithStorage(
 	auditLog := store.AuditLogStorage()
 	app.Use(auditMiddleware(auditLog))
 	taStore := storage.NewTrustAnchorStorage(store.DB())
-	registerTrustAnchors(app.Group("/api/v1/admin"), taStore, mockLighthouseController{})
+	registerTrustAnchors(app.Group("/api/v1/admin"), taStore, mockLighthouseController{}, false)
 	return app, taStore, auditLog
 }
 
@@ -360,5 +360,86 @@ func TestTrustAnchorPatch(t *testing.T) {
 	}
 	if cleared.JWKSID != nil {
 		t.Errorf("jwks must be cleared by null, got jwks_id %v", *cleared.JWKSID)
+	}
+}
+
+// setupTrustAnchorAppV1 is like setupTrustAnchorApp but registers the legacy
+// (v1) API, where PATCH must not rename entity_id.
+func setupTrustAnchorAppV1(t *testing.T) (*fiber.App, model.TrustAnchorStore) {
+	t.Helper()
+	store := newSubordinateTestStorage(t)
+	app := fiber.New()
+	auditLog := store.AuditLogStorage()
+	app.Use(auditMiddleware(auditLog))
+	taStore := storage.NewTrustAnchorStorage(store.DB())
+	registerTrustAnchors(app.Group("/api/v1/admin"), taStore, mockLighthouseController{}, true)
+	return app, taStore
+}
+
+func seedTrustAnchor(t *testing.T, app *fiber.App, entityID string) uint {
+	t.Helper()
+	body := `{"entity_id":"` + entityID + `"}`
+	req := httptest.NewRequest("POST", "/api/v1/admin/trust-anchors", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusCreated)
+	var ta model.TrustAnchor
+	if err := json.Unmarshal(respBody, &ta); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return ta.ID
+}
+
+// TestTrustAnchorPatchRenameV2 verifies PATCH entity_id renames the trust
+// anchor on the v2 API.
+func TestTrustAnchorPatchRenameV2(t *testing.T) {
+	t.Parallel()
+	app, _, _ := setupTrustAnchorApp(t)
+	id := seedTrustAnchor(t, app, "https://ta-rename.example.org")
+
+	req := httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+strconv.FormatUint(uint64(id), 10), strings.NewReader(`{"entity_id":"https://ta-renamed.example.org"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	var got model.TrustAnchor
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.EntityID != "https://ta-renamed.example.org" {
+		t.Errorf("entity_id = %q, want renamed value", got.EntityID)
+	}
+}
+
+// TestTrustAnchorPatchRenameConflictV2 verifies that renaming onto an existing
+// entity_id yields a 409.
+func TestTrustAnchorPatchRenameConflictV2(t *testing.T) {
+	t.Parallel()
+	app, _, _ := setupTrustAnchorApp(t)
+	a := seedTrustAnchor(t, app, "https://ta-a.example.org")
+	seedTrustAnchor(t, app, "https://ta-b.example.org")
+
+	req := httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+strconv.FormatUint(uint64(a), 10), strings.NewReader(`{"entity_id":"https://ta-b.example.org"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	assertStatus(t, resp, respBody, http.StatusConflict)
+}
+
+// TestTrustAnchorPatchRenameIgnoredOnV1 verifies the v1 API ignores entity_id
+// in a PATCH body (renaming still requires PUT).
+func TestTrustAnchorPatchRenameIgnoredOnV1(t *testing.T) {
+	t.Parallel()
+	app, _ := setupTrustAnchorAppV1(t)
+	id := seedTrustAnchor(t, app, "https://ta-v1.example.org")
+
+	req := httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+strconv.FormatUint(uint64(id), 10), strings.NewReader(`{"entity_id":"https://ta-v1-renamed.example.org"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, respBody := doRequest(t, app, req)
+	requireStatus(t, resp, respBody, http.StatusOK)
+	var got model.TrustAnchor
+	if err := json.Unmarshal(respBody, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.EntityID != "https://ta-v1.example.org" {
+		t.Errorf("entity_id changed on v1 PATCH: got %q, want unchanged", got.EntityID)
 	}
 }

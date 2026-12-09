@@ -182,14 +182,14 @@ func (m *mockTrustMarkIssuersStore) DeleteType(id string, typeID uint) ([]uint, 
 func setupTrustMarkOwnersApp(t *testing.T, ownersStore model.TrustMarkOwnersStore, typesStore model.TrustMarkTypesStore) *fiber.App {
 	t.Helper()
 	app := fiber.New()
-	registerTrustMarkOwners(app, ownersStore, typesStore)
+	registerTrustMarkOwners(app, ownersStore, typesStore, false)
 	return app
 }
 
 func setupTrustMarkIssuersApp(t *testing.T, issuersStore model.TrustMarkIssuersStore, typesStore model.TrustMarkTypesStore) *fiber.App {
 	t.Helper()
 	app := fiber.New()
-	registerTrustMarkIssuers(app, issuersStore, typesStore)
+	registerTrustMarkIssuers(app, issuersStore, typesStore, false)
 	return app
 }
 
