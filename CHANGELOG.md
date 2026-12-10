@@ -53,6 +53,12 @@
 
 ### Bug Fixes
 
+- **Trust mark types with no linked issuers are now published as issuable by
+  all entities.** The Entity Configuration's `trust_mark_issuers` now emits
+  `"*"` for a type that has no authorized issuers (previously the type was
+  omitted entirely, silently restricting issuance). Types with explicit
+  issuers still list their entity IDs.
+
 - **Trust mark owner creation now requires a JWKS.** Creating an owner
   through the admin API (`POST /trust-marks/owners`, v1
   `POST /trust-mark-types/{id}/owner`, or an inline `trust_mark_owner` on

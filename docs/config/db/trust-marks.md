@@ -343,6 +343,11 @@ When creating a type, the owner and issuers can be set inline for convenience
 Authorized trust mark issuers per trust mark type, as defined in the OpenID
 Federation Specification.
 
+A trust mark type with **no** linked issuers is issuable by all entities: its
+entry in the Entity Configuration's `trust_mark_issuers` is published as
+`"*"`. Supported types that name explicit issuers list those entity IDs
+instead.
+
 #### Type-centric API
 
 Manage the issuers authorized for a specific trust mark type:

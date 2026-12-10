@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/go-oidfed/lib/jwx"
@@ -183,4 +184,34 @@ func TestTrustMarkOwnersStorage_PatchClearJWKS(t *testing.T) {
 	cleared, err := owners.Get("https://clear-jwks.example.org")
 	require.NoError(t, err)
 	require.Nil(t, cleared.JWKSID, "jwks:null must detach the JWKS")
+}
+
+// TestTrustMarkTypesStorage_IssuersByTypeWildcard verifies that a trust mark
+// type with no linked issuers is advertised as issuable by all entities
+// ("*"), while a type with linked issuers lists them explicitly.
+func TestTrustMarkTypesStorage_IssuersByTypeWildcard(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+	issuers := store.TrustMarkIssuersStorage()
+
+	// A type with no issuers -> wildcard.
+	openType, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "open"})
+	require.NoError(t, err)
+	_ = openType
+
+	// A type with a linked issuer -> explicit entity IDs.
+	restrictedType, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "restricted"})
+	require.NoError(t, err)
+	_, err = issuers.Create(model.AddTrustMarkIssuer{Issuer: "https://iss.example.org"})
+	require.NoError(t, err)
+	_, err = typesStore.SetIssuers(
+		strconv.FormatUint(uint64(restrictedType.ID), 10),
+		[]model.AddTrustMarkIssuer{{Issuer: "https://iss.example.org"}},
+	)
+	require.NoError(t, err)
+
+	got, err := typesStore.IssuersByType()
+	require.NoError(t, err)
+	require.Equal(t, []string{"*"}, got["open"])
+	require.Equal(t, []string{"https://iss.example.org"}, got["restricted"])
 }

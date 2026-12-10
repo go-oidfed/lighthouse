@@ -476,6 +476,13 @@ func (s *TrustMarkTypesStorage) IssuersByType() (oidfed.AllowedTrustMarkIssuers,
 	}
 	out := make(oidfed.AllowedTrustMarkIssuers)
 	for _, t := range types {
+		// A type with no linked issuers is issuable by all entities; that is
+		// signalled to the federation with the "*" wildcard in the Entity
+		// Configuration's trust_mark_issuers.
+		if len(t.Issuers) == 0 {
+			out[t.TrustMarkType] = []string{"*"}
+			continue
+		}
 		for _, iss := range t.Issuers {
 			out[t.TrustMarkType] = append(out[t.TrustMarkType], iss.Issuer)
 		}
