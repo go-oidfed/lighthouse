@@ -19,7 +19,7 @@ type TrustAnchor struct {
 	UpdatedAt        int            `json:"updated_at"`
 	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 	EntityID         string         `gorm:"size:512;uniqueIndex" json:"entity_id"`
-	JWKSID           *uint          `json:"jwks_id,omitempty"`
+	JWKSID           *uint          `json:"-"`
 	JWKS             JWKS           `json:"jwks"`
 	EnableJWKSUpdate bool           `json:"enable_jwks_update"`
 	KeyPollInterval  int64          `json:"key_poll_interval"` // seconds; 0 = derive from EC expiration

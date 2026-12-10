@@ -32,12 +32,13 @@ func (j JWKS) MarshalJSON() ([]byte, error) {
 	if j.Keys.Set == nil {
 		return []byte("null"), nil
 	}
+	// Clone so the stored set is not mutated by marshaling. The internal DB row
+	// ID (j.ID) is deliberately NOT exposed in the JSON: it is an implementation
+	// detail no API consumer can address (no route references a jwks id).
 	k, err := j.Keys.Clone()
 	if err != nil {
 		return nil, err
 	}
-	// k := j.Keys.Set
-	_ = k.Set("id", j.ID)
 	return json.Marshal(k)
 }
 

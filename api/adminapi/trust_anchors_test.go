@@ -284,7 +284,7 @@ func TestOpenAPIAuthTrustAnchors(t *testing.T) {
 // (merge-patch): only provided fields change, and it resolves by numeric ID.
 func TestTrustAnchorPatch(t *testing.T) {
 	t.Parallel()
-	app, _, _ := setupTrustAnchorApp(t)
+	app, trustAnchors, _ := setupTrustAnchorApp(t)
 
 	// Seed via the API.
 	body := `{"entity_id":"https://ta-patch.example.org","enable_jwks_update":true,"key_poll_interval":600}`
@@ -347,8 +347,15 @@ func TestTrustAnchorPatch(t *testing.T) {
 	if err := json.Unmarshal(respBody, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.JWKSID == nil {
-		t.Error("jwks must be set after PATCH with jwks")
+	stored, err := trustAnchors.Get("https://ta-patch.example.org")
+	if err != nil {
+		t.Fatalf("get TA: %v", err)
+	}
+	if stored.JWKSID == nil || stored.JWKS.Keys.Set == nil || stored.JWKS.Keys.Len() != 1 {
+		t.Error("jwks must be persisted after PATCH with jwks")
+	}
+	if got.JWKS.Keys.Set == nil || got.JWKS.Keys.Len() != 1 {
+		t.Error("response jwks must be present after PATCH with jwks")
 	}
 	req = httptest.NewRequest("PATCH", "/api/v1/admin/trust-anchors/"+id, strings.NewReader(`{"jwks":null}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -358,8 +365,12 @@ func TestTrustAnchorPatch(t *testing.T) {
 	if err := json.Unmarshal(respBody, &cleared); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if cleared.JWKSID != nil {
-		t.Errorf("jwks must be cleared by null, got jwks_id %v", *cleared.JWKSID)
+	clearedStored, err := trustAnchors.Get("https://ta-patch.example.org")
+	if err != nil {
+		t.Fatalf("get TA: %v", err)
+	}
+	if clearedStored.JWKSID != nil {
+		t.Errorf("jwks must be cleared by null, got jwks_id %v in storage", *clearedStored.JWKSID)
 	}
 }
 
