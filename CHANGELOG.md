@@ -37,6 +37,19 @@
   only applies within the detailed-log retention window — the daily rollup
   endpoint (`/stats/daily`) is unchanged. Retention periods remain exposed via
   `GET /stats/retention`.
+- **Proactive resolve responses are stored in the lighthouse DB.** Precomputed
+  resolve responses (unsigned JSON and/or signed JWT) now live in the
+  `resolve_responses` table (created automatically by `AutoMigrate`) instead
+  of a filesystem directory, so multi-replica deployments share one cache
+  without a mounted volume. The `response_storage_dir` proactive-resolver
+  config key is removed (existing values are ignored). The background entity
+  collector now feeds the proactive resolver, so the cache is actually
+  populated for deployments that enable proactive resolution; use
+  `response_storage_store_json`/`response_storage_store_jwt` on the resolve
+  endpoint plus an entity collection endpoint with `interval_seconds > 0`.
+  Enabling the resolver without a periodic entity collection (no collection
+  endpoint, or `interval_seconds: 0`) logs a start-up warning — the cache
+  stays empty and requests fall back to live resolution.
 
 ## LightHouse 0.30.0
 

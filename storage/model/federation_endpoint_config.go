@@ -17,12 +17,11 @@ type ResolveDBConfigJSON struct {
 // ProactiveResolverDBConfigJSON is the JSON config struct for the proactive
 // resolver sub-config of the resolve endpoint.
 type ProactiveResolverDBConfigJSON struct {
-	Enabled                  bool   `json:"enabled"`
-	ConcurrencyLimit         int    `json:"concurrency_limit,omitempty"`
-	QueueSize                int    `json:"queue_size,omitempty"`
-	ResponseStorageDir       string `json:"response_storage_dir,omitempty"`
-	ResponseStorageStoreJSON bool   `json:"response_storage_store_json,omitempty"`
-	ResponseStorageStoreJWT  bool   `json:"response_storage_store_jwt,omitempty"`
+	Enabled                  bool `json:"enabled"`
+	ConcurrencyLimit         int  `json:"concurrency_limit,omitempty"`
+	QueueSize                int  `json:"queue_size,omitempty"`
+	ResponseStorageStoreJSON bool `json:"response_storage_store_json,omitempty"`
+	ResponseStorageStoreJWT  bool `json:"response_storage_store_jwt,omitempty"`
 }
 
 // EnrollDBConfigJSON is the JSON config struct for the enroll endpoint's

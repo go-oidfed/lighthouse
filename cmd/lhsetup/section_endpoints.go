@@ -226,7 +226,6 @@ func configureResolveEndpoint(ep *model.FederationEndpoint) string {
 		cfg.ProactiveResolver.Enabled = promptBool("  Enabled?", cfg.ProactiveResolver.Enabled)
 		cfg.ProactiveResolver.ConcurrencyLimit = promptInt("  Concurrency limit", cfg.ProactiveResolver.ConcurrencyLimit)
 		cfg.ProactiveResolver.QueueSize = promptInt("  Queue size", cfg.ProactiveResolver.QueueSize)
-		cfg.ProactiveResolver.ResponseStorageDir = promptString("  Response storage dir", cfg.ProactiveResolver.ResponseStorageDir)
 		cfg.ProactiveResolver.ResponseStorageStoreJSON = promptBool("  Store JSON?", cfg.ProactiveResolver.ResponseStorageStoreJSON)
 		cfg.ProactiveResolver.ResponseStorageStoreJWT = promptBool("  Store JWT?", cfg.ProactiveResolver.ResponseStorageStoreJWT)
 	} else {

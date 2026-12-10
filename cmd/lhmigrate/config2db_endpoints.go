@@ -263,7 +263,6 @@ func (m *configMigrator) migrateEndpoints() []migrationResult {
 				Enabled:                  m.config.Endpoints.Resolve.ProactiveResolver.Enabled,
 				ConcurrencyLimit:         m.config.Endpoints.Resolve.ProactiveResolver.ConcurrencyLimit,
 				QueueSize:                m.config.Endpoints.Resolve.ProactiveResolver.QueueSize,
-				ResponseStorageDir:       m.config.Endpoints.Resolve.ProactiveResolver.ResponseStorage.Dir,
 				ResponseStorageStoreJSON: m.config.Endpoints.Resolve.ProactiveResolver.ResponseStorage.StoreJSON,
 				ResponseStorageStoreJWT:  m.config.Endpoints.Resolve.ProactiveResolver.ResponseStorage.StoreJWT,
 			},

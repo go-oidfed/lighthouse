@@ -271,6 +271,38 @@ func (fed *LightHouse) stopBackgroundServices() {
 		stop()
 	}
 	fed.backgroundStops = nil
+	// Drop the reference to the stopped resolver so the next reload does not
+	// feed a stopped one.
+	fed.proactiveResolver = nil
+}
+
+// newPeriodicEntityCollector builds the background periodic entity collector
+// for a collection endpoint config. handler is the proactive resolver fed
+// with discovered entities; it may be nil (proactive resolution disabled), in
+// which case Handler is left as a nil interface so the collector runs without
+// a feed.
+func newPeriodicEntityCollector(cfg model.CollectionDBConfigJSON, handler *oidfed.ProactiveResolver) *oidfed.PeriodicEntityCollector {
+	pec := &oidfed.PeriodicEntityCollector{
+		Collector: &oidfed.SimpleEntityCollector{
+			DisableSubordinateCollectionEndpoints: cfg.DisableDelegatedCollection,
+		},
+		TrustAnchors: cfg.AllowedTrustAnchors,
+		Interval:     time.Duration(cfg.IntervalSeconds) * time.Second,
+		Concurrency:  cfg.ConcurrencyLimit,
+	}
+	// Assign only when non-nil: a nil *ProactiveResolver stored in the
+	// EntityObserver interface is non-nil to the lib's `Handler != nil`
+	// guard and would panic in OnDiscoveredEntities.
+	if handler != nil {
+		pec.Handler = handler
+	}
+	if cfg.PaginationLimit > 0 {
+		pec.SortEntitiesComparisonFunc = func(a, b *oidfed.CollectedEntity) int {
+			return strings.Compare(a.EntityID, b.EntityID)
+		}
+		pec.PagingLimit = cfg.PaginationLimit
+	}
+	return pec
 }
 
 // startBackgroundServicesForEndpoints starts background services (periodic
@@ -285,6 +317,11 @@ func (fed *LightHouse) startBackgroundServicesForEndpoints() {
 		log.Error().Err(err).Msg("failed to list endpoints for background services")
 		return
 	}
+	// feederReady is true when at least one periodic entity collector that can
+	// actually discover entities was started. It is what feeds the proactive
+	// resolver (PeriodicEntityCollector.Handler); without it the resolve cache
+	// is never populated and every request falls back to live resolution.
+	feederReady := false
 	for _, ep := range endpoints {
 		if ep.Path == nil || *ep.Path == "" {
 			continue
@@ -299,22 +336,23 @@ func (fed *LightHouse) startBackgroundServicesForEndpoints() {
 				}
 			}
 			if cfg.IntervalSeconds > 0 {
-				pec := &oidfed.PeriodicEntityCollector{
-					TrustAnchors: cfg.AllowedTrustAnchors,
-					Interval:     time.Duration(cfg.IntervalSeconds) * time.Second,
-					Concurrency:  cfg.ConcurrencyLimit,
-				}
-				if cfg.PaginationLimit > 0 {
-					pec.SortEntitiesComparisonFunc = func(a, b *oidfed.CollectedEntity) int {
-						return strings.Compare(a.EntityID, b.EntityID)
-					}
-					pec.PagingLimit = cfg.PaginationLimit
-				}
+				pec := newPeriodicEntityCollector(cfg, fed.proactiveResolver)
 				pec.Start()
 				fed.backgroundStops = append(fed.backgroundStops, pec.Stop)
 				log.Info().Dur("interval", pec.Interval).Msg("Started periodic entity collector")
+				if len(pec.TrustAnchors) > 0 {
+					feederReady = true
+				}
 			}
 		}
+	}
+	// A proactive resolver with no feeder is a silent no-op: warn so the
+	// misconfiguration is visible instead of the cache staying empty forever.
+	if fed.proactiveResolver != nil && !feederReady {
+		log.Warn().
+			Msg("proactive resolver is enabled but no periodic entity collection feeds it " +
+				"(an entity collection endpoint with interval_seconds > 0 and allowed trust anchors " +
+				"is required); the resolve cache will never populate and requests fall back to live resolution")
 	}
 }
 
@@ -467,11 +505,11 @@ func (fed *LightHouse) loadEndpointFromDB(ep *model.FederationEndpoint) error {
 		if cfg.ProactiveResolver != nil && cfg.ProactiveResolver.Enabled {
 			proactiveResolver = &oidfed.ProactiveResolver{
 				EntityID: fed.FederationEntity.EntityID(),
-				Store: oidfed.ResolveStore{
-					BaseDir:   cfg.ProactiveResolver.ResponseStorageDir,
-					StoreJWT:  cfg.ProactiveResolver.ResponseStorageStoreJWT,
-					StoreJSON: cfg.ProactiveResolver.ResponseStorageStoreJSON,
-				},
+				Store: storage.NewProactiveResolveStore(
+					fed.storages.DB,
+					cfg.ProactiveResolver.ResponseStorageStoreJSON,
+					cfg.ProactiveResolver.ResponseStorageStoreJWT,
+				),
 				Signer:      fed.ResolveResponseSigner(),
 				RefreshLead: time.Duration(cfg.GracePeriodSeconds) * time.Second,
 				Concurrency: cfg.ProactiveResolver.ConcurrencyLimit,
@@ -479,6 +517,7 @@ func (fed *LightHouse) loadEndpointFromDB(ep *model.FederationEndpoint) error {
 			}
 			proactiveResolver.Start()
 			fed.backgroundStops = append(fed.backgroundStops, proactiveResolver.Stop)
+			fed.proactiveResolver = proactiveResolver
 		}
 		return fed.AddResolveEndpoint(endpointConf, allowedTAs, proactiveResolver)
 

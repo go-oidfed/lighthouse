@@ -48,6 +48,7 @@ var models = []any{
 	&model.TrustAnchor{},
 	&model.FederationEndpoint{},
 	&model.FederationEndpointAuthTA{},
+	&model.ResolveResponse{},
 }
 
 // statsModels contains models for the stats feature.

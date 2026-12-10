@@ -128,7 +128,11 @@ type LightHouse struct {
 	subordinateJWKSRefresher *oidfed.SubordinateJWKSRefresher
 	endpointRegistry         *EndpointRegistry
 	backgroundStops          []func()
-	jtiCleanupStop           func()
+	// proactiveResolver is the resolver built when the resolve endpoint has
+	// proactive resolution enabled; the background entity collector feeds it
+	// via PeriodicEntityCollector.Handler (nil when disabled).
+	proactiveResolver *oidfed.ProactiveResolver
+	jtiCleanupStop    func()
 	// enrollChecker is the entity checker the enroll endpoint is configured
 	// with (nil when none); the admin /enroll-check route reads it lazily.
 	enrollChecker EntityChecker
