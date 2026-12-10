@@ -238,7 +238,7 @@ func TestTrustMarkOwnersHandlers_Create(t *testing.T) {
 		mockStore := &mockTrustMarkOwnersStore{}
 		app := setupTrustMarkOwnersApp(t, mockStore, &mockTrustMarkTypesStoreForOwners{})
 
-		body := `{"entity_id": "owner1"}`
+		body := `{"entity_id": "owner1", "jwks": {"keys": [{"kty": "RSA", "n": "` + testRSAKeyN + `", "e": "AQAB", "kid": "owner-k"}]}}`
 		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, respBody := doRequest(t, app, req)
@@ -282,6 +282,17 @@ func TestTrustMarkOwnersHandlers_Create(t *testing.T) {
 		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
 	})
 
+	t.Run("MissingJWKS", func(t *testing.T) {
+		t.Parallel()
+		app := setupTrustMarkOwnersApp(t, &mockTrustMarkOwnersStore{}, &mockTrustMarkTypesStoreForOwners{})
+
+		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(`{"entity_id": "owner1"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, body := doRequest(t, app, req)
+
+		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
+	})
+
 	t.Run("AlreadyExists", func(t *testing.T) {
 		t.Parallel()
 		mockStore := &mockTrustMarkOwnersStore{
@@ -291,7 +302,7 @@ func TestTrustMarkOwnersHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkOwnersApp(t, mockStore, &mockTrustMarkTypesStoreForOwners{})
 
-		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(`{"entity_id": "owner1"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(`{"entity_id": "owner1", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 
@@ -307,7 +318,7 @@ func TestTrustMarkOwnersHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkOwnersApp(t, mockStore, &mockTrustMarkTypesStoreForOwners{})
 
-		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(`{"entity_id": "owner1"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/owners", strings.NewReader(`{"entity_id": "owner1", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 

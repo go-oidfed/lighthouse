@@ -29,7 +29,7 @@ type TrustMarkOwner struct {
 	UpdatedAt   int            `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
 	EntityID    string         `gorm:"size:255;uniqueIndex" json:"entity_id"`
-	JWKSID      uint           `json:"-"`
+	JWKSID      *uint          `json:"-"`
 	JWKS        JWKS           `json:"jwks"`
 	Description string         `gorm:"type:text" json:"description,omitempty"`
 	// Types lists the trust mark types this owner owns. It is not a gorm

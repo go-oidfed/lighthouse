@@ -176,17 +176,16 @@ func (s *AuthorityHintsStorage) Delete(ident string) error {
 // isUniqueConstraintError performs a cheap check across supported drivers.
 func isUniqueConstraintError(err error) bool {
 	msg := err.Error()
-	// sqlite | mysql | postgres common markers
-	if
-	// SQLite
-	(containsAny(msg, "UNIQUE constraint failed", "constraint failed")) ||
+	return containsAny(
+		msg,
+		// SQLite: only the UNIQUE marker — "constraint failed" alone would also
+		// match FOREIGN KEY constraint failures and mislabel them as duplicates.
+		"UNIQUE constraint failed",
 		// MySQL
-		(containsAny(msg, "Duplicate entry", "Error 1062")) ||
+		"Duplicate entry", "Error 1062",
 		// Postgres
-		(containsAny(msg, "duplicate key value", "violates unique constraint")) {
-		return true
-	}
-	return false
+		"duplicate key value", "violates unique constraint",
+	)
 }
 
 func containsAny(s string, subs ...string) bool {

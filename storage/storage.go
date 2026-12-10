@@ -402,17 +402,27 @@ func (s *TrustMarkTypesStorage) Patch(ident string, req model.PatchTrustMarkType
 	if err != nil {
 		return nil, err
 	}
+	// Scoped update of exactly the fields the caller changed. Using gorm Save
+	// on the fully-preloaded item makes it run an upsert including the Owner
+	// (has-one) and Issuers (many2many) associations, which can re-INSERT the
+	// trust_mark_type row and trip the unique index even for a description-only
+	// patch; Updates(map) touches only the provided columns.
+	updates := map[string]any{}
 	if req.Description != nil {
 		item.Description = *req.Description
+		updates["description"] = *req.Description
 	}
 	if req.TrustMarkType != nil {
 		item.TrustMarkType = *req.TrustMarkType
+		updates["trust_mark_type"] = *req.TrustMarkType
 	}
-	if err = s.db.Save(item).Error; err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, model.AlreadyExistsError("trust mark type already exists")
+	if len(updates) > 0 {
+		if err = s.db.Model(item).Updates(updates).Error; err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, model.AlreadyExistsError("trust mark type already exists")
+			}
+			return nil, errors.Wrap(err, "trust_mark_types: patch failed")
 		}
-		return nil, errors.Wrap(err, "trust_mark_types: patch failed")
 	}
 	return item, nil
 }
@@ -873,10 +883,11 @@ func (s *TrustMarkOwnersStorage) Patch(ident string, req model.PatchTrustMarkOwn
 	if req.JWKS != nil {
 		if req.JWKS.IsEmpty() {
 			// merge-patch null clears: delete the associated JWKS row and
-			// detach. The FK on owners.jwks_id is RESTRICT, so detach first.
-			if item.JWKSID != 0 {
-				oldID := item.JWKSID
-				item.JWKSID = 0
+			// detach. The FK on owners.jwks_id is RESTRICT, so detach first
+			// (set NULL, not 0 — 0 would violate the FK).
+			if item.JWKSID != nil {
+				oldID := *item.JWKSID
+				item.JWKSID = nil
 				item.JWKS = model.JWKS{}
 				if err := s.db.Save(item).Error; err != nil {
 					return nil, errors.Wrap(err, "trust_mark_owners: detach jwks failed")

@@ -51,6 +51,18 @@
   endpoint, or `interval_seconds: 0`) logs a start-up warning — the cache
   stays empty and requests fall back to live resolution.
 
+### Bug Fixes
+
+- **Trust mark owner creation now requires a JWKS.** Creating an owner
+  through the admin API (`POST /trust-marks/owners`, v1
+  `POST /trust-mark-types/{id}/owner`, or an inline `trust_mark_owner` on
+  type create/update) without a JWKS is rejected with a 400 — matching the
+  OpenAPI `required` lists. Previously it silently created a jwks-less owner
+  (which a `jwks_id = 0` insert had misreported as 409 "owner already
+  exists" on SQLite). The `owner_id` link branch of the v1 type-scoped route
+  still works without a JWKS, and `lhsetup`/config migration are unaffected
+  (they write storage directly).
+
 ## LightHouse 0.30.0
 
 ### Deprecated

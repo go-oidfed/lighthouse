@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,4 +77,40 @@ func TestTrustMarkStorage_PatchTypeRenameV2(t *testing.T) {
 	got, err := types.Get("type-renamed")
 	require.NoError(t, err)
 	require.Equal(t, "type-renamed", got.TrustMarkType)
+}
+
+// TestTrustMarkTypesStorage_PatchDescriptionOnlyWithRelations guards against
+// the regression where a description-only PATCH failed with
+// "trust mark type already exists": the old gorm Save(item) upserted the
+// fully-preloaded Owner/Issuers associations and re-INSERTED the type row,
+// tripping the unique trust_mark_type index. Patch must only update the
+// caller-changed scalar columns.
+func TestTrustMarkTypesStorage_PatchDescriptionOnlyWithRelations(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+
+	typ, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "type-rel"})
+	require.NoError(t, err)
+	typeID := fmt.Sprintf("%d", typ.ID)
+
+	// Give the type an owner and an issuer so both (has-one, many2many)
+	// associations are present - the situation that previously broke Save.
+	_, err = typesStore.CreateOwner(typeID, model.AddTrustMarkOwner{EntityID: "https://own.example.org", JWKS: testOwnerJWKS(t)})
+	require.NoError(t, err)
+	issuers := store.TrustMarkIssuersStorage()
+	_, err = issuers.Create(model.AddTrustMarkIssuer{Issuer: "https://iss.example.org"})
+	require.NoError(t, err)
+	_, err = typesStore.SetIssuers(typeID, []model.AddTrustMarkIssuer{{Issuer: "https://iss.example.org"}})
+	require.NoError(t, err)
+
+	// Description-only PATCH must succeed despite preloaded associations.
+	_, err = typesStore.Patch(typeID, model.PatchTrustMarkType{Description: new("updated description")})
+	require.NoError(t, err)
+
+	got, err := typesStore.Get(typeID)
+	require.NoError(t, err)
+	require.Equal(t, "updated description", got.Description)
+	require.Equal(t, "type-rel", got.TrustMarkType)
+	require.Len(t, got.Issuers, 1)
+	require.NotNil(t, got.Owner)
 }

@@ -3,6 +3,7 @@ package adminapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,6 +231,17 @@ func TestTrustMarkTypesHandlers_Create(t *testing.T) {
 		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
 	})
 
+	t.Run("InlineOwnerMissingJWKS", func(t *testing.T) {
+		t.Parallel()
+		app := setupTrustMarkTypesApp(t, &mockTrustMarkTypesStore{})
+
+		req := httptest.NewRequest("POST", "/trust-marks/types", strings.NewReader(`{"trust_mark_type": "t1", "trust_mark_owner": {"entity_id": "owner1"}}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, body := doRequest(t, app, req)
+
+		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
+	})
+
 	t.Run("AlreadyExists", func(t *testing.T) {
 		t.Parallel()
 		mockStore := &mockTrustMarkTypesStore{
@@ -400,7 +412,7 @@ func TestTrustMarkTypesHandlers_Update(t *testing.T) {
 		app := setupTrustMarkTypesApp(t, mockStore)
 
 		// OwnerID is nil → should auto-create
-		body := `{"trust_mark_type": "t1", "trust_mark_owner": {"entity_id": "new-owner"}}`
+		body := `{"trust_mark_type": "t1", "trust_mark_owner": {"entity_id": "new-owner", "jwks": {"keys": [{"kty": "RSA", "n": "` + testRSAKeyN + `", "e": "AQAB", "kid": "owner-k"}]}}}`
 		req := httptest.NewRequest("PUT", "/trust-marks/types/1", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, bodyBytes := doRequest(t, app, req)
@@ -446,7 +458,7 @@ func TestTrustMarkTypesHandlers_Update(t *testing.T) {
 		}
 		app := setupTrustMarkTypesApp(t, mockStore)
 
-		body := `{"trust_mark_type": "t1", "trust_mark_owner": {"entity_id": "new-owner"}}`
+		body := `{"trust_mark_type": "t1", "trust_mark_owner": {"entity_id": "new-owner", "jwks": {"keys": [{"kty": "RSA", "n": "` + testRSAKeyN + `", "e": "AQAB", "kid": "owner-k"}]}}}`
 		req := httptest.NewRequest("PUT", "/trust-marks/types/1", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, respBody := doRequest(t, app, req)
@@ -960,7 +972,7 @@ func TestTrustMarkOwnerHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkTypesApp(t, mockStore)
 
-		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 
@@ -992,6 +1004,17 @@ func TestTrustMarkOwnerHandlers_Create(t *testing.T) {
 		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
 	})
 
+	t.Run("MissingJWKS", func(t *testing.T) {
+		t.Parallel()
+		app := setupTrustMarkTypesApp(t, &mockTrustMarkTypesStore{})
+
+		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, body := doRequest(t, app, req)
+
+		assertErrorResponse(t, resp, body, http.StatusBadRequest, "invalid_request")
+	})
+
 	t.Run("NotFound", func(t *testing.T) {
 		t.Parallel()
 		mockStore := &mockTrustMarkTypesStore{
@@ -1001,7 +1024,7 @@ func TestTrustMarkOwnerHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkTypesApp(t, mockStore)
 
-		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 
@@ -1017,7 +1040,7 @@ func TestTrustMarkOwnerHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkTypesApp(t, mockStore)
 
-		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 
@@ -1033,7 +1056,7 @@ func TestTrustMarkOwnerHandlers_Create(t *testing.T) {
 		}
 		app := setupTrustMarkTypesApp(t, mockStore)
 
-		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3"}`))
+		req := httptest.NewRequest("POST", "/trust-marks/types/1/owner", strings.NewReader(`{"entity_id": "owner3", "jwks": {"keys": [{"kty": "RSA", "n": "`+testRSAKeyN+`", "e": "AQAB", "kid": "owner-k"}]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		resp, body := doRequest(t, app, req)
 
@@ -1164,5 +1187,44 @@ func TestTrustMarkTypesHandlers_PatchRenameV2(t *testing.T) {
 	}
 	if got, err := typesStore.Get("renamed-type"); err != nil || got.TrustMarkType != "renamed-type" {
 		t.Errorf("renamed type not persisted: got=%+v err=%v", got, err)
+	}
+}
+
+// TestTrustMarkTypesHandlers_PatchOwnerClear verifies PATCH can link an owner
+// and clear it with an explicit `trust_mark_owner: null` (previously absent
+// was indistinguishable from null, so "none" could never be persisted).
+func TestTrustMarkTypesHandlers_PatchOwnerClear(t *testing.T) {
+	t.Parallel()
+	store := newTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+	if _, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "own-type"}); err != nil {
+		t.Fatalf("seed type: %v", err)
+	}
+	app := setupTrustMarkTypesApp(t, typesStore)
+
+	// Link an owner by relinking to a freshly created one.
+	ownersStore := store.TrustMarkOwnersStorage()
+	created, err := ownersStore.Create(model.AddTrustMarkOwner{EntityID: "https://own.example.org", JWKS: relationsTestJWKS(t)})
+	if err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	body := fmt.Sprintf(`{"trust_mark_owner":{"owner_id":%d}}`, created.ID)
+	req := httptest.NewRequest("PATCH", "/trust-marks/types/own-type", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, rb := doRequest(t, app, req)
+	requireStatus(t, resp, rb, http.StatusOK)
+	item, _ := typesStore.Get("own-type")
+	if item.Owner == nil || item.Owner.EntityID != "https://own.example.org" {
+		t.Fatalf("owner must be linked, got %+v", item.Owner)
+	}
+
+	// Explicit null clears it.
+	req = httptest.NewRequest("PATCH", "/trust-marks/types/own-type", strings.NewReader(`{"trust_mark_owner":null}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, rb = doRequest(t, app, req)
+	requireStatus(t, resp, rb, http.StatusOK)
+	item, _ = typesStore.Get("own-type")
+	if item.Owner != nil || item.OwnerID != nil {
+		t.Fatalf("owner must be cleared on null, got owner=%+v ownerID=%v", item.Owner, item.OwnerID)
 	}
 }

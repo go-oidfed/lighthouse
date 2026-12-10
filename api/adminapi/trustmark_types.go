@@ -36,6 +36,14 @@ func (h *trustMarkTypesHandlers) create(c fiber.Ctx) error {
 	if req.TrustMarkType == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("trust_mark_type is required"))
 	}
+	if req.TrustMarkOwner != nil && req.TrustMarkOwner.OwnerID == nil {
+		if req.TrustMarkOwner.EntityID == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
+		}
+		if req.TrustMarkOwner.JWKS.IsEmpty() {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("jwks is required"))
+		}
+	}
 	item, err := h.store().Create(req)
 	if err != nil {
 		if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
@@ -106,6 +114,12 @@ func (*trustMarkTypesHandlers) updateOwnerInTx(
 	if _, err := txStore.UpdateOwner(trustMarkTypeID, *req.TrustMarkOwner); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			if req.TrustMarkOwner.OwnerID == nil {
+				if req.TrustMarkOwner.EntityID == "" {
+					return model.ValidationError("entity_id is required")
+				}
+				if req.TrustMarkOwner.JWKS.IsEmpty() {
+					return model.ValidationError("jwks is required")
+				}
 				if _, err := txStore.CreateOwner(trustMarkTypeID, *req.TrustMarkOwner); err != nil {
 					return err
 				}
@@ -141,7 +155,7 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 		TrustMarkType    *string                     `json:"trust_mark_type"`
 		Description      patchJSONValue              `json:"description"`
 		TrustMarkIssuers *[]model.AddTrustMarkIssuer `json:"trust_mark_issuers"`
-		TrustMarkOwner   *model.AddTrustMarkOwner    `json:"trust_mark_owner"`
+		TrustMarkOwner   patchJSONValue              `json:"trust_mark_owner"`
 	}
 	if err := json.Unmarshal(c.Body(), &pb); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -153,7 +167,6 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 	p := model.PatchTrustMarkType{
 		Description:      desc,
 		TrustMarkIssuers: pb.TrustMarkIssuers,
-		TrustMarkOwner:   pb.TrustMarkOwner,
 	}
 	if !h.legacy && pb.TrustMarkType != nil {
 		// trust_mark_type rename is a v2-only extension; ignored on v1.
@@ -167,8 +180,18 @@ func (h *trustMarkTypesHandlers) patch(c fiber.Ctx) error {
 	err = h.storages.InTransaction(
 		func(tx *model.Backends) error {
 			txStore := tx.TrustMarkTypes
-			if pb.TrustMarkOwner != nil {
-				if err := h.updateOwnerInTx(txStore, trustMarkTypeID, model.AddTrustMarkType{TrustMarkOwner: pb.TrustMarkOwner}); err != nil {
+			switch {
+			case pb.TrustMarkOwner.Null:
+				// Explicit null clears the linked owner.
+				if err := txStore.DeleteOwner(trustMarkTypeID); err != nil {
+					return err
+				}
+			case pb.TrustMarkOwner.Set:
+				var ao model.AddTrustMarkOwner
+				if err := json.Unmarshal(pb.TrustMarkOwner.Raw, &ao); err != nil {
+					return err
+				}
+				if err := h.updateOwnerInTx(txStore, trustMarkTypeID, model.AddTrustMarkType{TrustMarkOwner: &ao}); err != nil {
 					return err
 				}
 			}
@@ -213,6 +236,9 @@ func (*trustMarkTypesHandlers) handleTxError(c fiber.Ctx, err error) error {
 	}
 	if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest("trust mark type already exists"))
+	}
+	if _, ok := errors.AsType[model.ValidationError](err); ok {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 	}
 	return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 }
@@ -391,8 +417,16 @@ func (h *trustMarkOwnerHandlers) create(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	if req.EntityID == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
+	// New-owner creation requires a JWKS; the owner_id branch links an
+	// existing global owner and needs none (matches the AddTrustMarkOwner
+	// oneOf in the OpenAPI spec).
+	if req.OwnerID == nil {
+		if req.EntityID == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
+		}
+		if req.JWKS.IsEmpty() {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("jwks is required"))
+		}
 	}
 	trustMarkTypeID := c.Params("trustMarkTypeID")
 	parentBefore, _ := h.store.Get(trustMarkTypeID)

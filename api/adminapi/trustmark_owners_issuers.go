@@ -38,6 +38,9 @@ func (h *trustMarkOwnersHandlers) create(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
+	if req.JWKS.IsEmpty() {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("jwks is required"))
+	}
 	item, err := h.owners.Create(req)
 	if err != nil {
 		if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
