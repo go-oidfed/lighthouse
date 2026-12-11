@@ -87,7 +87,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 						"the enrollment needs to be approved by an administrator",
 					),
 				)
-			case model.StatusBlocked:
+			case model.StatusBlocked, model.StatusInactive:
 				ctx.Status(fiber.StatusForbidden)
 				return ctx.JSON(oidfed.ErrorInvalidRequest("the entity cannot enroll"))
 			default:
