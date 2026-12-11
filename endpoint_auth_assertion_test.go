@@ -275,3 +275,20 @@ func TestEndpointAuth_JTIStoreFailureFailsClosed(t *testing.T) {
 		assert.Equal(t, "server_error", code)
 	}
 }
+
+// TestEndpointAuth_OverlongJTIIsRefused refuses a jti longer than the stored
+// jti column (255 characters) as a bad request.
+func TestEndpointAuth_OverlongJTIIsRefused(t *testing.T) {
+	env := newAssertionTestEnv(t, storage.NewJTICacheStorage(), nil)
+
+	c := validAssertionClaims(env.entityID)
+	c.jti = strings.Repeat("j", 255)
+	status, _ := env.statusRequest(t, env.assertion(t, c))
+	assert.Equal(t, http.StatusOK, status, "255 characters")
+
+	c = validAssertionClaims(env.entityID)
+	c.jti = strings.Repeat("k", 256)
+	status, code := env.statusRequest(t, env.assertion(t, c))
+	assert.Equal(t, http.StatusBadRequest, status, "256 characters")
+	assert.Equal(t, "invalid_request", code)
+}

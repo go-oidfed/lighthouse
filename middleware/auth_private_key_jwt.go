@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"errors"
+	"fmt"
 	"time"
+	"unicode/utf8"
 
 	oidfed "github.com/go-oidfed/lib"
 	"github.com/go-oidfed/lib/oidfedconst"
@@ -19,6 +21,9 @@ import (
 // backend cannot keep it longer than the cache's max_lifetime, and a long
 // lived assertion would stay usable after its jti is gone.
 const maxAssertionLifetime = 5 * time.Minute
+
+// maxJTILength is the size of the stored JTI column (model.JTIUsed).
+const maxJTILength = 255
 
 // TAResolver resolves trust anchor entity IDs to oidfed.TrustAnchors at
 // request time. This allows JWKS updates to propagate live without restarting
@@ -273,6 +278,12 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 	jti, err := jwt.Get[string](token, "jti")
 	if err != nil || jti == "" {
 		return "", nil, ErrInvalidRequest("missing or invalid 'jti' claim in client assertion")
+	}
+	// A longer JTI cannot be stored by the database JTI backend.
+	if utf8.RuneCountInString(jti) > maxJTILength {
+		return "", nil, ErrInvalidRequest(
+			fmt.Sprintf("'jti' claim in client assertion is longer than %d characters", maxJTILength),
+		)
 	}
 
 	// Check for JTI replay early, before the trust chain resolution. This
