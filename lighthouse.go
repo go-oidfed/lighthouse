@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	oidfed "github.com/go-oidfed/lib"
@@ -126,9 +127,12 @@ type LightHouse struct {
 	trustAnchorRepo          *TrustAnchorRepo
 	taJWKSRefresher          *oidfed.TAJWKSRefresher
 	subordinateJWKSRefresher *oidfed.SubordinateJWKSRefresher
-	endpointRegistry         *EndpointRegistry
-	backgroundStops          []func()
-	jtiCleanupStop           func()
+	// endpointsMu guards endpointRegistry and fedMetadata, which
+	// ReloadEndpointsFromDB replaces while requests are served.
+	endpointsMu      sync.RWMutex
+	endpointRegistry *EndpointRegistry
+	backgroundStops  []func()
+	jtiCleanupStop   func()
 }
 
 // FiberServerConfig is the fiber.Config that is used to init the http fiber.App
@@ -347,8 +351,9 @@ func buildDynamicFederationEntity(
 				base = make(map[string]any)
 			}
 			// Overlay with lighthouse federation metadata (non-zero fields only due to omitempty)
+			fedMetadata := entity.federationMetadata()
 			var overlay map[string]any
-			if bs, err := json.Marshal(entity.fedMetadata); err == nil {
+			if bs, err := json.Marshal(fedMetadata); err == nil {
 				_ = json.Unmarshal(bs, &overlay)
 			}
 
@@ -369,7 +374,7 @@ func buildDynamicFederationEntity(
 			} else {
 				extraBase = map[string]any{}
 			}
-			mergedFE.Extra = utils.MergeMaps(true, extraBase, entity.fedMetadata.Extra)
+			mergedFE.Extra = utils.MergeMaps(true, extraBase, fedMetadata.Extra)
 			m.FederationEntity = &mergedFE
 			return m, nil
 		},
@@ -783,7 +788,7 @@ func (fed *LightHouse) CreateSubordinateStatement(subordinate *model.ExtendedSub
 		Subject:            subordinate.EntityID,
 		IssuedAt:           unixtime.Unixtime{Time: now},
 		ExpiresAt:          exp,
-		SourceEndpoint:     fed.fedMetadata.FederationFetchEndpoint,
+		SourceEndpoint:     fed.federationMetadata().FederationFetchEndpoint,
 		JWKS:               filteredJWKS,
 		Metadata:           subordinate.Metadata,
 		MetadataPolicy:     subordinate.MetadataPolicy,

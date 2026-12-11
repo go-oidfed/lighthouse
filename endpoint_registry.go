@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -165,15 +166,28 @@ func (r *EndpointRegistry) legacyEntries() []*legacyEntry {
 
 // HasEndpoint reports whether an endpoint of the given type is registered.
 func (fed *LightHouse) HasEndpoint(t model.FederationEndpointType) bool {
-	if fed.endpointRegistry == nil {
+	registry := fed.EndpointRegistry()
+	if registry == nil {
 		return false
 	}
-	return fed.endpointRegistry.lookupByType(t) != nil
+	return registry.lookupByType(t) != nil
 }
 
 // EndpointRegistry returns the endpoint registry (for testing/inspection).
 func (fed *LightHouse) EndpointRegistry() *EndpointRegistry {
+	fed.endpointsMu.RLock()
+	defer fed.endpointsMu.RUnlock()
 	return fed.endpointRegistry
+}
+
+// federationMetadata returns a copy of the federation entity metadata
+// published for the registered endpoints.
+func (fed *LightHouse) federationMetadata() oidfed.FederationEntityMetadata {
+	fed.endpointsMu.RLock()
+	defer fed.endpointsMu.RUnlock()
+	m := fed.fedMetadata
+	m.Extra = maps.Clone(m.Extra)
+	return m
 }
 
 // ReloadEndpointsFromDB clears the endpoint registry and reloads all
@@ -183,8 +197,17 @@ func (fed *LightHouse) EndpointRegistry() *EndpointRegistry {
 //
 // Old endpoint paths that were renamed, deleted, or disabled are kept alive
 // in the legacy map for one entity configuration lifetime so clients holding
-// a cached entity configuration can still reach them.
+// a cached entity configuration can still reach them, unless the endpoint
+// now requires authentication and the old one did not.
+//
+// The registry and the federation metadata are rebuilt together while
+// holding endpointsMu, so requests and the entity configuration never see a
+// partially loaded or mismatched state, and concurrent reloads are
+// serialised.
 func (fed *LightHouse) ReloadEndpointsFromDB() error {
+	fed.endpointsMu.Lock()
+	defer fed.endpointsMu.Unlock()
+
 	// Stop existing background services.
 	fed.stopBackgroundServices()
 
@@ -198,12 +221,17 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		oldLegacy = oldRegistry.legacyEntries()
 	}
 
-	// Build a new registry in a temporary variable, then swap atomically.
-	// This avoids serving from a partially-populated registry.
+	// Build a new registry and federation metadata from scratch, so that
+	// endpoints that were deleted or failed to load are no longer
+	// advertised, and auth methods of endpoints whose auth was turned off
+	// are cleared.
+	oldMetadata := fed.fedMetadata
 	fed.endpointRegistry = NewEndpointRegistry()
-	if err := fed.LoadEndpointsFromDB(); err != nil {
-		// On error, restore the old registry.
+	fed.fedMetadata = oidfed.FederationEntityMetadata{}
+	if err := fed.loadEndpointsFromDB(); err != nil {
+		// On error, restore the old registry and metadata.
 		fed.endpointRegistry = oldRegistry
+		fed.fedMetadata = oldMetadata
 		return err
 	}
 
@@ -220,6 +248,9 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		newEP := newRegistry.lookupByType(oldEP.Type)
 		if newEP != nil && newEP.Path == oldEP.Path {
 			continue // same path, still active — no legacy needed
+		}
+		if fed.weakerThanConfigured(oldEP) {
+			continue // auth was turned on: do not keep serving without it
 		}
 		// Old path is gone or changed — keep it alive.
 		newRegistry.registerLegacy(oldEP, now.Add(gracePeriod))
@@ -239,12 +270,25 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		if newRegistry.lookup(le.ep.Path) != nil {
 			continue // path is now active, don't shadow it
 		}
+		if fed.weakerThanConfigured(le.ep) {
+			continue
+		}
 		newRegistry.registerLegacy(le.ep, le.expiresAt)
 	}
 
 	// Invalidate entity configuration cache so published metadata updates.
 	_ = cache.Delete(internal.CacheKeyEntityConfiguration)
 	return nil
+}
+
+// weakerThanConfigured reports whether ep serves without authentication while
+// the endpoint of its type is now configured with authentication enabled.
+func (fed *LightHouse) weakerThanConfigured(ep *registeredEndpoint) bool {
+	if ep.Auth != nil || fed.storages.FederationEndpoints == nil {
+		return false
+	}
+	row, err := fed.storages.FederationEndpoints.GetByType(ep.Type)
+	return err == nil && row.AuthEnabled
 }
 
 // entityConfigurationLifetime returns the configured entity configuration
@@ -349,12 +393,13 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 		return ctx.Next()
 	}
 
-	ep := fed.endpointRegistry.lookup(path)
+	registry := fed.EndpointRegistry()
+	ep := registry.lookup(path)
 	if ep == nil {
 		// Fall back to legacy paths: old endpoint locations kept alive
 		// for one entity configuration lifetime after a path change or
 		// deletion.
-		ep = fed.endpointRegistry.lookupLegacy(path)
+		ep = registry.lookupLegacy(path)
 	}
 	if ep == nil {
 		return ctx.Status(fiber.StatusNotFound).JSON(
@@ -391,6 +436,13 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 // registers them via the Add*Endpoint methods. This replaces the config-file
 // based registerEndpoints when endpoints are DB-managed.
 func (fed *LightHouse) LoadEndpointsFromDB() error {
+	fed.endpointsMu.Lock()
+	defer fed.endpointsMu.Unlock()
+	return fed.loadEndpointsFromDB()
+}
+
+// loadEndpointsFromDB is LoadEndpointsFromDB; the caller holds endpointsMu.
+func (fed *LightHouse) loadEndpointsFromDB() error {
 	if fed.storages.FederationEndpoints == nil {
 		return nil
 	}
