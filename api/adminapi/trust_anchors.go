@@ -45,7 +45,7 @@ func (h *trustAnchorsHandlers) list(c fiber.Ctx) error {
 }
 
 func (h *trustAnchorsHandlers) get(c fiber.Ctx) error {
-	item, err := h.store.Get(c.Params("id"))
+	item, err := h.store.Get(pathParam(c, "id"))
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
@@ -86,7 +86,7 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
-	item, err := h.store.Update(c.Params("id"), req)
+	item, err := h.store.Update(pathParam(c, "id"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
@@ -102,7 +102,7 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *trustAnchorsHandlers) delete(c fiber.Ctx) error {
-	id := c.Params("id")
+	id := pathParam(c, "id")
 	// Stop refresher polling for this TA before deleting.
 	if r := h.controller.TAJWKSRefresher(); r != nil {
 		r.Remove(id)

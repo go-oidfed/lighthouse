@@ -47,7 +47,7 @@ func (h *trustMarkOwnersHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *trustMarkOwnersHandlers) get(c fiber.Ctx) error {
-	item, err := h.owners.Get(c.Params("ownerID"))
+	item, err := h.owners.Get(pathParam(c, "ownerID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
 	}
@@ -59,7 +59,7 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil || req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	item, err := h.owners.Update(c.Params("ownerID"), req)
+	item, err := h.owners.Update(pathParam(c, "ownerID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
@@ -73,14 +73,14 @@ func (h *trustMarkOwnersHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *trustMarkOwnersHandlers) delete(c fiber.Ctx) error {
-	if err := h.owners.Delete(c.Params("ownerID")); err != nil {
+	if err := h.owners.Delete(pathParam(c, "ownerID")); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (h *trustMarkOwnersHandlers) listTypes(c fiber.Ctx) error {
-	ids, err := h.owners.Types(c.Params("ownerID"))
+	ids, err := h.owners.Types(pathParam(c, "ownerID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("owner not found"))
 	}
@@ -96,7 +96,7 @@ func (h *trustMarkOwnersHandlers) setTypes(c fiber.Ctx) error {
 	if err := c.Bind().Body(&typeIdents); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	ids, err := h.owners.SetTypes(c.Params("ownerID"), typeIdents)
+	ids, err := h.owners.SetTypes(pathParam(c, "ownerID"), typeIdents)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -112,7 +112,7 @@ func (h *trustMarkOwnersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected integer"))
 	}
-	ids, err := h.owners.AddType(c.Params("ownerID"), uint(identInt))
+	ids, err := h.owners.AddType(pathParam(c, "ownerID"), uint(identInt))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -124,11 +124,11 @@ func (h *trustMarkOwnersHandlers) addType(c fiber.Ctx) error {
 }
 
 func (h *trustMarkOwnersHandlers) deleteType(c fiber.Ctx) error {
-	t, err := h.types.Get(c.Params("typeID"))
+	t, err := h.types.Get(pathParam(c, "typeID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 	}
-	ids, err := h.owners.DeleteType(c.Params("ownerID"), t.ID)
+	ids, err := h.owners.DeleteType(pathParam(c, "ownerID"), t.ID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -188,7 +188,7 @@ func (h *globalTrustMarkIssuersHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *globalTrustMarkIssuersHandlers) get(c fiber.Ctx) error {
-	item, err := h.issuers.Get(c.Params("issuerID"))
+	item, err := h.issuers.Get(pathParam(c, "issuerID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
 	}
@@ -203,7 +203,7 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 	if req.Issuer == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("issuer is required"))
 	}
-	item, err := h.issuers.Update(c.Params("issuerID"), req)
+	item, err := h.issuers.Update(pathParam(c, "issuerID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
@@ -217,14 +217,14 @@ func (h *globalTrustMarkIssuersHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *globalTrustMarkIssuersHandlers) delete(c fiber.Ctx) error {
-	if err := h.issuers.Delete(c.Params("issuerID")); err != nil {
+	if err := h.issuers.Delete(pathParam(c, "issuerID")); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (h *globalTrustMarkIssuersHandlers) listTypes(c fiber.Ctx) error {
-	ids, err := h.issuers.Types(c.Params("issuerID"))
+	ids, err := h.issuers.Types(pathParam(c, "issuerID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("issuer not found"))
 	}
@@ -240,7 +240,7 @@ func (h *globalTrustMarkIssuersHandlers) setTypes(c fiber.Ctx) error {
 	if err := c.Bind().Body(&typeIdents); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	ids, err := h.issuers.SetTypes(c.Params("issuerID"), typeIdents)
+	ids, err := h.issuers.SetTypes(pathParam(c, "issuerID"), typeIdents)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -256,7 +256,7 @@ func (h *globalTrustMarkIssuersHandlers) addType(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body: expected integer"))
 	}
-	ids, err := h.issuers.AddType(c.Params("issuerID"), uint(identInt))
+	ids, err := h.issuers.AddType(pathParam(c, "issuerID"), uint(identInt))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
@@ -268,11 +268,11 @@ func (h *globalTrustMarkIssuersHandlers) addType(c fiber.Ctx) error {
 }
 
 func (h *globalTrustMarkIssuersHandlers) deleteType(c fiber.Ctx) error {
-	t, err := h.types.Get(c.Params("typeID"))
+	t, err := h.types.Get(pathParam(c, "typeID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 	}
-	ids, err := h.issuers.DeleteType(c.Params("issuerID"), t.ID)
+	ids, err := h.issuers.DeleteType(pathParam(c, "issuerID"), t.ID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}

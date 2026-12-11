@@ -113,7 +113,7 @@ func (h *additionalClaimsHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *additionalClaimsHandlers) get(c fiber.Ctx) error {
-	idStr := c.Params("additionalClaimsID")
+	idStr := pathParam(c, "additionalClaimsID")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil {
 		return badRequest(c, "invalid additionalClaimsID")
@@ -126,7 +126,7 @@ func (h *additionalClaimsHandlers) get(c fiber.Ctx) error {
 }
 
 func (h *additionalClaimsHandlers) update(c fiber.Ctx) error {
-	id := c.Params("additionalClaimsID")
+	id := pathParam(c, "additionalClaimsID")
 	var req smodel.AddAdditionalClaim
 	if err := c.Bind().Body(&req); err != nil {
 		return badRequest(c, "invalid body")
@@ -148,7 +148,7 @@ func (h *additionalClaimsHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *additionalClaimsHandlers) delete(c fiber.Ctx) error {
-	idStr := c.Params("additionalClaimsID")
+	idStr := pathParam(c, "additionalClaimsID")
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil {
 		return badRequest(c, "invalid additionalClaimsID")
@@ -229,8 +229,8 @@ func (h *metadataHandlers) putAll(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) getClaim(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
-	claim := c.Params("claim")
+	entityType := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 
 	meta, err := h.store.load()
 	if err != nil {
@@ -246,8 +246,8 @@ func (h *metadataHandlers) getClaim(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) putClaim(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
-	claim := c.Params("claim")
+	entityType := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 
 	if len(c.Body()) == 0 {
 		return badRequest(c, "empty body")
@@ -270,8 +270,8 @@ func (h *metadataHandlers) putClaim(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) deleteClaim(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
-	claim := c.Params("claim")
+	entityType := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 
 	meta, err := h.store.load()
 	if err != nil {
@@ -290,7 +290,7 @@ func (h *metadataHandlers) deleteClaim(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) getEntityType(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
+	entityType := pathParam(c, "entityType")
 
 	meta, err := h.store.load()
 	if err != nil {
@@ -304,7 +304,7 @@ func (h *metadataHandlers) getEntityType(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) putEntityType(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
+	entityType := pathParam(c, "entityType")
 	var body map[string]json.RawMessage
 	if err := c.Bind().Body(&body); err != nil {
 		return badRequest(c, "invalid body")
@@ -323,7 +323,7 @@ func (h *metadataHandlers) putEntityType(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) postEntityType(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
+	entityType := pathParam(c, "entityType")
 	var body map[string]json.RawMessage
 	if err := c.Bind().Body(&body); err != nil {
 		return badRequest(c, "invalid body")
@@ -345,7 +345,7 @@ func (h *metadataHandlers) postEntityType(c fiber.Ctx) error {
 }
 
 func (h *metadataHandlers) deleteEntityType(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
+	entityType := pathParam(c, "entityType")
 
 	meta, err := h.store.load()
 	if err != nil {

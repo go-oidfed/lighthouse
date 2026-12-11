@@ -26,7 +26,7 @@ func (h *federationEndpointsHandlers) list(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) getByType(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -72,7 +72,7 @@ func (h *federationEndpointsHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -110,7 +110,7 @@ func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) delete(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -125,7 +125,7 @@ func (h *federationEndpointsHandlers) delete(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) setAuthTrustAnchors(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
