@@ -52,7 +52,7 @@ func handleGetSubordinateMetadata(subordinates model.SubordinateStorageBackend) 
 
 func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		var body oidfed.Metadata
 		if err := c.Bind().Body(&body); err != nil {
 			return writeBadBody(c)
@@ -96,7 +96,7 @@ func handlePutSubordinateMetadata(storages model.Backends) fiber.Handler {
 
 func handleGetSubordinateMetadataEntityType(subordinates model.SubordinateStorageBackend) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		et := c.Params("entityType")
+		et := pathParam(c, "entityType")
 		info, ok := handleSubordinateLookup(c, subordinates)
 		if !ok {
 			return nil
@@ -111,8 +111,8 @@ func handleGetSubordinateMetadataEntityType(subordinates model.SubordinateStorag
 
 func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		et := c.Params("entityType")
+		id := pathParam(c, "subordinateID")
+		et := pathParam(c, "entityType")
 		var body map[string]any
 		if err := json.Unmarshal(c.Body(), &body); err != nil {
 			return writeBadBody(c)
@@ -160,8 +160,8 @@ func handlePutSubordinateMetadataEntityType(storages model.Backends) fiber.Handl
 
 func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		et := c.Params("entityType")
+		id := pathParam(c, "subordinateID")
+		et := pathParam(c, "entityType")
 		var body map[string]any
 		if err := json.Unmarshal(c.Body(), &body); err != nil {
 			return writeBadBody(c)
@@ -214,8 +214,8 @@ func handlePostSubordinateMetadataEntityType(storages model.Backends) fiber.Hand
 
 func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		et := c.Params("entityType")
+		id := pathParam(c, "subordinateID")
+		et := pathParam(c, "entityType")
 
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
@@ -257,8 +257,8 @@ func handleDeleteSubordinateMetadataEntityType(storages model.Backends) fiber.Ha
 
 func handleGetSubordinateMetadataClaim(subordinates model.SubordinateStorageBackend) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		et := c.Params("entityType")
-		claim := c.Params("claim")
+		et := pathParam(c, "entityType")
+		claim := pathParam(c, "claim")
 		info, ok := handleSubordinateLookup(c, subordinates)
 		if !ok {
 			return nil
@@ -277,9 +277,9 @@ func handleGetSubordinateMetadataClaim(subordinates model.SubordinateStorageBack
 
 func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		et := c.Params("entityType")
-		claim := c.Params("claim")
+		id := pathParam(c, "subordinateID")
+		et := pathParam(c, "entityType")
+		claim := pathParam(c, "claim")
 		var body any
 		if err := json.Unmarshal(c.Body(), &body); err != nil {
 			return writeBadBody(c)
@@ -341,9 +341,9 @@ func handlePutSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 
 func handleDeleteSubordinateMetadataClaim(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		et := c.Params("entityType")
-		claim := c.Params("claim")
+		id := pathParam(c, "subordinateID")
+		et := pathParam(c, "entityType")
+		claim := pathParam(c, "claim")
 
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {

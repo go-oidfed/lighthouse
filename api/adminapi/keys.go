@@ -123,7 +123,7 @@ type updateKeyReq struct {
 }
 
 func (h *publicKeyHandlers) update(c fiber.Ctx) error {
-	kid := c.Params("kid")
+	kid := pathParam(c, "kid")
 	var req updateKeyReq
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -157,7 +157,7 @@ type rotateKeyReq struct {
 }
 
 func (h *publicKeyHandlers) rotate(c fiber.Ctx) error {
-	oldKid := c.Params("kid")
+	oldKid := pathParam(c, "kid")
 	var req rotateKeyReq
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -218,7 +218,7 @@ func (h *publicKeyHandlers) rotate(c fiber.Ctx) error {
 }
 
 func (h *publicKeyHandlers) delete(c fiber.Ctx) error {
-	kid := c.Params("kid")
+	kid := pathParam(c, "kid")
 	revoke := fiber.Query[bool](c, "revoke", false)
 	reason := c.Query("reason")
 	if revoke {
