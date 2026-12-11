@@ -19,6 +19,20 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if err != nil {
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			// Level-capped visibility: a full admin (nil grants) sees all; an
+			// explicitly-granted viewer sees only users whose privileges are
+			// within its own grants.
+			viewer := principalPrivileges(c)
+			if len(viewer) > 0 {
+				filtered := make([]model.User, 0, len(list))
+				for _, u := range list {
+					ug, _ := model.ParsePrivileges(u.Privileges)
+					if visibleTo(ug, viewer) {
+						filtered = append(filtered, u)
+					}
+				}
+				list = filtered
+			}
 			return c.JSON(list)
 		},
 	)
@@ -38,9 +52,28 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if req.Username == "" || req.Password == "" {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("username and password are required"))
 			}
-			privCanonical, err := canonicalizePrivileges(req.Privileges)
-			if err != nil {
-				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+			creatorGrants := principalPrivileges(c)
+			wanted := creatorGrants
+			if req.Privileges != nil {
+				parsed, err := model.ParsePrivileges(*req.Privileges)
+				if err != nil {
+					return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+				}
+				parsed = filterKnownGroups(parsed)
+				if len(parsed) > 0 {
+					if g := exceedsCreatorPrivileges(creatorGrants, parsed); g != nil {
+						return writeForbiddenGrant(c, g.Name, g.Mode)
+					}
+					wanted = parsed
+				}
+			}
+			var privCanonical *string
+			if len(wanted) > 0 {
+				ser, err := model.SerializePrivileges(wanted)
+				if err != nil {
+					return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+				}
+				privCanonical = &ser
 			}
 			u, err := users.Create(req.Username, req.Password, req.DisplayName, privCanonical)
 			if err != nil {
@@ -67,11 +100,37 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			// Validate + canonicalize the privilege list before storing it.
-			privCanonical, err := canonicalizePrivileges(req.Privileges)
-			if err != nil {
-				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+			creatorGrants := principalPrivileges(c)
+			var privCanonical *string
+			if req.Privileges != nil {
+				parsed, err := model.ParsePrivileges(*req.Privileges)
+				if err != nil {
+					return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+				}
+				parsed = filterKnownGroups(parsed)
+				if len(parsed) == 0 {
+					// Explicit blank clears the target to legacy full admin — a grant of
+					// every group, which only a full admin may bestow.
+					if len(creatorGrants) > 0 {
+						return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+							"error":             "forbidden",
+							"error_description": "cannot clear privileges to full admin: exceeds caller's privileges",
+						})
+					}
+					ser := ""
+					privCanonical = &ser
+				} else {
+					if g := exceedsCreatorPrivileges(creatorGrants, parsed); g != nil {
+						return writeForbiddenGrant(c, g.Name, g.Mode)
+					}
+					ser, err := model.SerializePrivileges(parsed)
+					if err != nil {
+						return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+					}
+					privCanonical = &ser
+				}
 			}
+			// req.Privileges == nil → privCanonical nil → store leaves privileges unchanged.
 			before, _ := users.Get(username)
 			u, err := users.Update(username, req.DisplayName, req.Password, req.Disabled, privCanonical)
 			if err != nil {
@@ -96,6 +155,13 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			viewer := principalPrivileges(c)
+			if len(viewer) > 0 {
+				ug, _ := model.ParsePrivileges(u.Privileges)
+				if !visibleTo(ug, viewer) {
+					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("user not found"))
+				}
+			}
 			return c.JSON(u)
 		},
 	)
@@ -114,24 +180,4 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			return c.SendStatus(fiber.StatusNoContent)
 		},
 	)
-}
-
-// canonicalizePrivileges validates and serializes a privilege list for storage.
-// A nil input (privileges omitted) returns nil so the store leaves the field
-// unchanged; an empty/blank string is kept as-is (clears to legacy full admin).
-// Grants naming a non-route-group (e.g. the "conditional_status" feature) are
-// dropped so unknown grants never persist.
-func canonicalizePrivileges(privileges *string) (*string, error) {
-	if privileges == nil {
-		return nil, nil
-	}
-	parsed, err := model.ParsePrivileges(*privileges)
-	if err != nil {
-		return nil, err
-	}
-	ser, err := model.SerializePrivileges(filterKnownGroups(parsed))
-	if err != nil {
-		return nil, err
-	}
-	return &ser, nil
 }

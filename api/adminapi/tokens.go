@@ -11,10 +11,9 @@ import (
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
-// registerTokens mounts the v2 service-token management endpoints. In Stage A
-// any authenticated principal may manage tokens (privileges arrive in a later
-// iteration); the actor recorded is the authenticated credential unless the
-// request creator sets one.
+// registerTokens mounts the v2 service-token management endpoints. Creating
+// a token grants at most the caller's own privileges; the actor recorded is
+// the authenticated credential unless the request creator sets one.
 func registerTokens(r fiber.Router, tokens model.TokenStore) {
 	// stripHash returns a token for the client with its hash removed.
 	g := r.Group("/tokens")
@@ -43,17 +42,30 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
 			return writeBadRequest(c, "expires_at must be in the future")
 		}
-		// Validate + canonicalize the token's privilege list.
-		var privileges string
+		// Cap the new token's privileges to the creator's own: a principal may never
+		// mint a token with more rights than it holds, and a non-full-admin creator
+		// must never mint an empty-grant token (empty = legacy full admin). Omitted
+		// or blank privileges inherit the creator's grants; a full admin (nil grants)
+		// keeps the legacy behavior of minting full-admin tokens.
+		creatorGrants := principalPrivileges(c)
+		wanted := creatorGrants
 		if req.Privileges != nil {
 			parsed, err := model.ParsePrivileges(*req.Privileges)
 			if err != nil {
 				return writeBadRequest(c, err.Error())
 			}
-			privileges, err = model.SerializePrivileges(filterKnownGroups(parsed))
-			if err != nil {
-				return writeServerError(c, err)
+			parsed = filterKnownGroups(parsed)
+			if len(parsed) > 0 {
+				if g := exceedsCreatorPrivileges(creatorGrants, parsed); g != nil {
+					return writeForbiddenGrant(c, g.Name, g.Mode)
+				}
+				wanted = parsed
 			}
+		}
+		var privileges string
+		privileges, err := model.SerializePrivileges(wanted)
+		if err != nil {
+			return writeServerError(c, err)
 		}
 
 		value, hash, err := generateTokenValue()
@@ -100,6 +112,36 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		list, err := tokens.List(kind)
 		if err != nil {
 			return writeServerError(c, err)
+		}
+
+		// Scope the listing to what the caller may see: a full admin (nil
+		// grants) sees all; a caller holding a users grant is level-capped to
+		// tokens whose grants are within its own; any other explicitly-granted
+		// caller sees only tokens it created. Runs before the query filters so
+		// pagination.total reflects only visible tokens.
+		viewer := principalPrivileges(c)
+		if len(viewer) > 0 {
+			var visible []model.Token
+			if hasUsersGrant(viewer) {
+				// level-capped: any token whose grants are within the viewer's own.
+				visible = make([]model.Token, 0, len(list))
+				for _, t := range list {
+					tg, _ := model.ParsePrivileges(t.Privileges)
+					if visibleTo(tg, viewer) {
+						visible = append(visible, t)
+					}
+				}
+			} else {
+				// ownership-only: only tokens this principal created.
+				visible = make([]model.Token, 0, len(list))
+				principal := getPrincipal(c)
+				for _, t := range list {
+					if t.OwnerUsername == principal {
+						visible = append(visible, t)
+					}
+				}
+			}
+			list = visible
 		}
 
 		now := time.Now()
@@ -168,6 +210,17 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		tok, err := tokens.Get(uint(id))
 		if err != nil {
 			return writeNotFound(c, "token not found")
+		}
+		viewer := principalPrivileges(c)
+		if len(viewer) > 0 {
+			if hasUsersGrant(viewer) {
+				tg, _ := model.ParsePrivileges(tok.Privileges)
+				if !visibleTo(tg, viewer) {
+					return writeNotFound(c, "token not found")
+				}
+			} else if tok.OwnerUsername != getPrincipal(c) {
+				return writeNotFound(c, "token not found")
+			}
 		}
 		tok.TokenHash = nil
 		return c.JSON(tok)

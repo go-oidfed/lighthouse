@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -220,4 +221,47 @@ func writeForbiddenV2(c fiber.Ctx, group string) error {
 			"error_description": "insufficient privileges: need " + group,
 		},
 	)
+}
+
+// exceedsCreatorPrivileges returns the first requested grant the creator does
+// not itself hold, or nil when every requested grant is within the creator's
+// own grants. A nil creator (legacy full admin, or the open no-users
+// bootstrap) holds everything.
+func exceedsCreatorPrivileges(creator, requested []model.Privilege) *model.Privilege {
+	if len(creator) == 0 {
+		return nil
+	}
+	for i := range requested {
+		if !privilegesAllow(creator, requested[i].Name, requested[i].Mode) {
+			return &requested[i]
+		}
+	}
+	return nil
+}
+
+// writeForbiddenGrant answers 403 when the caller asks to grant a privilege it
+// does not itself hold.
+func writeForbiddenGrant(c fiber.Ctx, name, mode string) error {
+	return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+		"error":             "forbidden",
+		"error_description": fmt.Sprintf("cannot grant privilege %s:%s: exceeds caller's privileges", name, mode),
+	})
+}
+
+// visibleTo reports whether target (parsed grants) may be read by viewer
+// (parsed grants) under level-capped visibility: every target grant must be
+// within the viewer's own grants, and a full-admin target (no grants) is
+// visible only to a full-admin viewer. A nil viewer (full admin) sees all.
+func visibleTo(target, viewer []model.Privilege) bool {
+	if len(target) == 0 {
+		return len(viewer) == 0
+	}
+	return exceedsCreatorPrivileges(viewer, target) == nil
+}
+
+// hasUsersGrant reports whether viewer holds a grant covering the users group.
+// Token reads are level-capped for such viewers, ownership-only otherwise. A
+// nil viewer (full admin) reports true.
+func hasUsersGrant(viewer []model.Privilege) bool {
+	return privilegesAllow(viewer, "users", model.PrivilegeModeRO)
 }

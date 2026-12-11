@@ -69,6 +69,17 @@
   still works without a JWKS, and `lhsetup`/config migration are unaffected
   (they write storage directly).
 
+- **Admin token and user grants are capped to the grantor's own privileges.**
+  In the v2 admin API, a principal may no longer create a service token
+  (`POST /api/admin/v2/tokens/`) or a user (`POST /api/admin/v2/users/`,
+  `PUT /api/admin/v2/users/:username`) with privileges it does not itself
+  hold — such requests are refused with 403, and an omitted/blank grant list
+  on a capped creator now inherits the creator's grants instead of silently
+  meaning full admin. Token reads are scoped in step: a caller without a
+  `users` grant sees only its own tokens, a caller with a `users` grant sees
+  tokens capped to its own level, and user reads are level-capped the same
+  way. Full admins (no explicit grants) keep the legacy behavior unchanged.
+
 ## LightHouse 0.30.0
 
 ### Deprecated

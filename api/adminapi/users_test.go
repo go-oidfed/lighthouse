@@ -3,6 +3,7 @@ package adminapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -632,5 +633,301 @@ func TestUsersWithAuthMiddleware(t *testing.T) {
 		})
 		resp, bodyBytes := doRequest(t, app, req)
 		assertStatus(t, resp, bodyBytes, http.StatusUnauthorized)
+	})
+}
+
+// --- Test: user privilege cap (create + update) ---
+
+func TestUserPrivilegeCap(t *testing.T) {
+	t.Parallel()
+
+	// capUsersStore builds a users store whose single user carries the given
+	// serialized grants; Create/Update echo the privileges argument back into
+	// the returned user so handler responses can be asserted.
+	capUsersStore := func(privs string) *mockUsersStore {
+		return &mockUsersStore{
+			CountFunc:        func() (int64, error) { return 1, nil },
+			GetFunc:          func(name string) (*model.User, error) { return &model.User{Username: name, Privileges: privs}, nil },
+			AuthenticateFunc: func(u, p string) (*model.User, error) { return &model.User{Username: u, Privileges: privs}, nil },
+			CreateFunc: func(username, _, _ string, privileges *string) (*model.User, error) {
+				priv := ""
+				if privileges != nil {
+					priv = *privileges
+				}
+				return &model.User{Username: username, Privileges: priv}, nil
+			},
+			UpdateFunc: func(username string, _, _ *string, _ *bool, privileges *string) (*model.User, error) {
+				priv := ""
+				if privileges != nil {
+					priv = *privileges
+				}
+				return &model.User{Username: username, Privileges: priv}, nil
+			},
+		}
+	}
+
+	session := func(t *testing.T, store *mockTokenStore) string { return mkSessionToken(t, store, "alice") }
+	postUser := func(t *testing.T, app *fiber.App, token, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/admin/v2/users/", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, respBody := doRequest(t, app, req)
+		var got map[string]any
+		_ = json.Unmarshal(respBody, &got)
+		return resp.StatusCode, got
+	}
+	putUser := func(t *testing.T, app *fiber.App, token, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", "/api/admin/v2/users/alice", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, respBody := doRequest(t, app, req)
+		var got map[string]any
+		_ = json.Unmarshal(respBody, &got)
+		return resp.StatusCode, got
+	}
+
+	t.Run("CreateCapped", func(t *testing.T) {
+		t.Parallel()
+		tokenStore := newMockTokenStore()
+		app, _ := v2AuthApp(t, capUsersStore("users:rw"), tokenStore)
+		tok := session(t, tokenStore)
+
+		for _, tc := range []struct {
+			body     string
+			expected string
+		}{
+			{`{"username":"bob","password":"pw"}`, "users:rw"},
+			{`{"username":"bob","password":"pw","privileges":""}`, "users:rw"},
+			{`{"username":"bob","password":"pw","privileges":"users:ro"}`, "users:ro"},
+		} {
+			status, got := postUser(t, app, tok, tc.body)
+			if status != http.StatusCreated {
+				t.Fatalf("body %s: status %d, want 201", tc.body, status)
+			}
+			if got["privileges"] != tc.expected {
+				t.Errorf("body %s: privileges = %v, want %q", tc.body, got["privileges"], tc.expected)
+			}
+		}
+		status, _ := postUser(t, app, tok, `{"username":"bob","password":"pw","privileges":"tokens:rw"}`)
+		if status != http.StatusForbidden {
+			t.Errorf("exceed body: status %d, want 403", status)
+		}
+	})
+
+	t.Run("CreateFullAdminLegacy", func(t *testing.T) {
+		t.Parallel()
+		tokenStore := newMockTokenStore()
+		app, _ := v2AuthApp(t, capUsersStore(""), tokenStore)
+		tok := session(t, tokenStore)
+
+		status, got := postUser(t, app, tok, `{"username":"bob","password":"pw"}`)
+		if status != http.StatusCreated {
+			t.Fatalf("status %d, want 201", status)
+		}
+		if got["privileges"] != "" {
+			t.Errorf("privileges = %v, want \"\" (full admin)", got["privileges"])
+		}
+	})
+
+	t.Run("UpdateCapped", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		var gotPriv *string
+		users := &mockUsersStore{
+			CountFunc: func() (int64, error) { return 1, nil },
+			GetFunc: func(name string) (*model.User, error) {
+				return &model.User{Username: name, Privileges: "users:rw"}, nil
+			},
+			AuthenticateFunc: func(u, p string) (*model.User, error) { return &model.User{Username: u, Privileges: "users:rw"}, nil },
+			UpdateFunc: func(username string, _, _ *string, _ *bool, privileges *string) (*model.User, error) {
+				called = true
+				gotPriv = privileges
+				priv := ""
+				if privileges != nil {
+					priv = *privileges
+				}
+				return &model.User{Username: username, Privileges: priv}, nil
+			},
+		}
+		tokenStore := newMockTokenStore()
+		app, _ := v2AuthApp(t, users, tokenStore)
+		tok := session(t, tokenStore)
+
+		// An exceeding grant is refused before the store is touched.
+		called = false
+		status, _ := putUser(t, app, tok, `{"privileges":"tokens:ro"}`)
+		if status != http.StatusForbidden {
+			t.Errorf("exceed: status %d, want 403", status)
+		}
+		if called {
+			t.Error("Update invoked for exceeding privileges; want 403 before store call")
+		}
+
+		// Clearing to full admin is a full-admin-only grant.
+		called = false
+		status, _ = putUser(t, app, tok, `{"privileges":""}`)
+		if status != http.StatusForbidden {
+			t.Errorf("blank: status %d, want 403", status)
+		}
+		if called {
+			t.Error("Update invoked for blank privileges; want 403 before store call")
+		}
+
+		// A within-level grant passes and stores as-is.
+		called = false
+		status, got := putUser(t, app, tok, `{"privileges":"users:ro"}`)
+		if status != http.StatusOK {
+			t.Fatalf("users:ro: status %d, want 200", status)
+		}
+		if got["privileges"] != "users:ro" {
+			t.Errorf("privileges = %v, want \"users:ro\"", got["privileges"])
+		}
+
+		// Omitting privileges leaves the field unchanged (nil to the store).
+		called = false
+		gotPriv = &[]string{"sentinel"}[0]
+		status, _ = putUser(t, app, tok, `{"display_name":"X"}`)
+		if status != http.StatusOK {
+			t.Fatalf("display_name: status %d, want 200", status)
+		}
+		if !called || gotPriv != nil {
+			t.Errorf("privileges = %v (called=%v), want nil (unchanged)", gotPriv, called)
+		}
+	})
+
+	t.Run("UpdateFullAdminLegacy", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		var gotPriv *string
+		users := &mockUsersStore{
+			CountFunc:        func() (int64, error) { return 1, nil },
+			GetFunc:          func(name string) (*model.User, error) { return &model.User{Username: name, Privileges: ""}, nil },
+			AuthenticateFunc: func(u, p string) (*model.User, error) { return &model.User{Username: u, Privileges: ""}, nil },
+			UpdateFunc: func(username string, _, _ *string, _ *bool, privileges *string) (*model.User, error) {
+				called = true
+				gotPriv = privileges
+				priv := ""
+				if privileges != nil {
+					priv = *privileges
+				}
+				return &model.User{Username: username, Privileges: priv}, nil
+			},
+		}
+		tokenStore := newMockTokenStore()
+		app, _ := v2AuthApp(t, users, tokenStore)
+		tok := session(t, tokenStore)
+
+		status, _ := putUser(t, app, tok, `{"privileges":""}`)
+		if status != http.StatusOK {
+			t.Fatalf("status %d, want 200", status)
+		}
+		if !called || gotPriv == nil {
+			t.Fatalf("Update not invoked with a privileges value (called=%v, gotPriv=%v)", called, gotPriv)
+		}
+		if *gotPriv != "" {
+			t.Errorf("Update got privileges %q, want \"\" (clear to full admin)", *gotPriv)
+		}
+	})
+}
+
+// --- Test: user read scoping ---
+
+func TestUserReadScoping(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, viewerPrivs string) (*fiber.App, string) {
+		t.Helper()
+		users := &mockUsersStore{
+			CountFunc: func() (int64, error) { return 1, nil },
+			ListFunc: func() ([]model.User, error) {
+				return []model.User{
+					{Username: "alice", Privileges: "users:rw"},
+					{Username: "top", Privileges: ""},
+					{Username: "bob", Privileges: "users:ro"},
+				}, nil
+			},
+			GetFunc: func(name string) (*model.User, error) {
+				switch name {
+				case "alice":
+					return &model.User{Username: name, Privileges: "users:rw"}, nil
+				case "top":
+					return &model.User{Username: name, Privileges: ""}, nil
+				case "bob":
+					return &model.User{Username: name, Privileges: "users:ro"}, nil
+				}
+				return nil, model.NotFoundError(name)
+			},
+		}
+		tokenStore := newMockTokenStore()
+		value, h, err := generateTokenValue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The viewer is a service token carrying its own grants, so the
+		// viewer's privileges derive from the token, not the users store.
+		tokenStore.addToken(&model.Token{
+			Kind: model.TokenKindService, Name: "viewer", OwnerUsername: "viewer",
+			TokenHash: h, Privileges: viewerPrivs,
+		})
+		app, _ := v2AuthApp(t, users, tokenStore)
+		return app, value
+	}
+
+	t.Run("LevelCappedUsersRO", func(t *testing.T) {
+		t.Parallel()
+		app, bearer := setup(t, "users:ro")
+
+		req := httptest.NewRequest("GET", "/api/admin/v2/users/", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		body := doStatus(t, app, req, http.StatusOK)
+		var list []struct {
+			Username string `json:"username"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(list) != 1 || list[0].Username != "bob" {
+			t.Errorf("users = %+v, want only bob", list)
+		}
+
+		for _, tc := range []struct {
+			name string
+			want int
+		}{
+			{"bob", http.StatusOK},
+			{"alice", http.StatusNotFound},
+			{"top", http.StatusNotFound},
+		} {
+			req := httptest.NewRequest("GET", "/api/admin/v2/users/"+tc.name, http.NoBody)
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			resp, _ := doRequest(t, app, req)
+			if resp.StatusCode != tc.want {
+				t.Errorf("GET %s: status %d, want %d", tc.name, resp.StatusCode, tc.want)
+			}
+		}
+	})
+
+	t.Run("FullAdminSeesAll", func(t *testing.T) {
+		t.Parallel()
+		app, bearer := setup(t, "")
+
+		req := httptest.NewRequest("GET", "/api/admin/v2/users/", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		body := doStatus(t, app, req, http.StatusOK)
+		var list []struct {
+			Username string `json:"username"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		names := make([]string, 0, len(list))
+		for _, u := range list {
+			names = append(names, u.Username)
+		}
+		if fmt.Sprintf("%v", names) != fmt.Sprintf("%v", []string{"alice", "top", "bob"}) {
+			t.Errorf("users = %v, want all three", names)
+		}
 	})
 }

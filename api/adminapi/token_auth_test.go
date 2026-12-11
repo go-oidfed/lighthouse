@@ -468,6 +468,179 @@ func TestV2ServiceTokenCRUD(t *testing.T) {
 	doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/whoami", raw), http.StatusUnauthorized)
 }
 
+// --- Test: token creation privilege cap ---
+
+func TestV2TokenCreatePrivilegeCap(t *testing.T) {
+	t.Parallel()
+
+	create := func(t *testing.T, app *fiber.App, session, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/admin/v2/tokens/", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+session)
+		resp, respBody := doRequest(t, app, req)
+		var got map[string]any
+		_ = json.Unmarshal(respBody, &got)
+		return resp.StatusCode, got
+	}
+
+	t.Run("CappedCreatorInheritsOwnGrants", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		session := mkSessionToken(t, store, "alice")
+		app, _ := v2AuthApp(t, privilegeUsers("tokens:rw"), store)
+
+		for _, tc := range []struct {
+			body     string
+			expected string
+		}{
+			{`{"name":"ci"}`, "tokens:rw"},
+			{`{"name":"ci2","privileges":""}`, "tokens:rw"},
+			{`{"name":"ro","privileges":"tokens:ro"}`, "tokens:ro"},
+		} {
+			status, got := create(t, app, session, tc.body)
+			if status != http.StatusCreated {
+				t.Fatalf("body %s: status %d, want 201", tc.body, status)
+			}
+			if got["privileges"] != tc.expected {
+				t.Errorf("body %s: privileges = %v, want %q", tc.body, got["privileges"], tc.expected)
+			}
+		}
+	})
+
+	t.Run("CappedCreatorCannotExceed", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		session := mkSessionToken(t, store, "alice")
+		app, _ := v2AuthApp(t, privilegeUsers("tokens:rw"), store)
+
+		for _, body := range []string{
+			`{"name":"x","privileges":"users:rw"}`,
+			`{"name":"x","privileges":"tokens:rw,stats:ro"}`,
+		} {
+			status, _ := create(t, app, session, body)
+			if status != http.StatusForbidden {
+				t.Errorf("body %s: status %d, want 403", body, status)
+			}
+		}
+		left, err := store.List(model.TokenKindService)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(left) != 0 {
+			t.Errorf("expected no service tokens stored, got %d", len(left))
+		}
+	})
+
+	t.Run("FullAdminLegacyPreserved", func(t *testing.T) {
+		t.Parallel()
+		store := newMockTokenStore()
+		session := mkSessionToken(t, store, "alice")
+		app, _ := v2AuthApp(t, privilegeUsers(""), store)
+
+		status, got := create(t, app, session, `{"name":"admin"}`)
+		if status != http.StatusCreated {
+			t.Fatalf("status %d, want 201", status)
+		}
+		if got["privileges"] != "" {
+			t.Errorf("privileges = %v, want \"\" (full admin)", got["privileges"])
+		}
+	})
+}
+
+// --- Test: token read scoping ---
+
+func TestV2TokenReadScoping(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, viewerPrivs string) (*fiber.App, string, []*model.Token) {
+		t.Helper()
+		store := newMockTokenStore()
+		session := mkSessionToken(t, store, "viewer")
+		app, _ := v2AuthApp(t, privilegeUsers(viewerPrivs), store)
+
+		mk := func(name, owner, privs string) *model.Token {
+			_, h, err := generateTokenValue()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return store.addToken(&model.Token{
+				Kind: model.TokenKindService, Name: name, OwnerUsername: owner,
+				TokenHash: h, Privileges: privs,
+			})
+		}
+		t1 := mk("v1", "viewer", "tokens:ro")
+		t3 := mk("b2", "bob", "tokens:ro")
+		t2 := mk("a1", "alice", "")
+		return app, session, []*model.Token{t1, t3, t2}
+	}
+
+	listNames := func(t *testing.T, app *fiber.App, session string) []string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/admin/v2/tokens/", http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+session)
+		body := doStatus(t, app, req, http.StatusOK)
+		var env struct {
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		out := make([]string, 0, len(env.Items))
+		for _, it := range env.Items {
+			out = append(out, it.Name)
+		}
+		return out
+	}
+	getToken := func(t *testing.T, app *fiber.App, session string, id uint) int {
+		t.Helper()
+		req := httptest.NewRequest("GET", fmt.Sprintf("/api/admin/v2/tokens/%d", id), http.NoBody)
+		req.Header.Set("Authorization", "Bearer "+session)
+		resp, _ := doRequest(t, app, req)
+		return resp.StatusCode
+	}
+	want := func(got []string, expected ...string) {
+		if fmt.Sprintf("%v", got) != fmt.Sprintf("%v", expected) {
+			t.Errorf("items = %v, want %v", got, expected)
+		}
+	}
+
+	t.Run("OwnershipOnlyWithoutUsersGrant", func(t *testing.T) {
+		t.Parallel()
+		app, session, toks := setup(t, "tokens:ro")
+		want(listNames(t, app, session), "v1")
+		if s := getToken(t, app, session, toks[0].ID); s != http.StatusOK {
+			t.Errorf("own token GET status %d, want 200", s)
+		}
+		if s := getToken(t, app, session, toks[1].ID); s != http.StatusNotFound {
+			t.Errorf("other-user token GET status %d, want 404", s)
+		}
+		if s := getToken(t, app, session, toks[2].ID); s != http.StatusNotFound {
+			t.Errorf("full-admin token GET status %d, want 404", s)
+		}
+	})
+
+	t.Run("LevelCappedWithUsersGrant", func(t *testing.T) {
+		t.Parallel()
+		app, session, toks := setup(t, "users:ro,tokens:ro")
+		want(listNames(t, app, session), "v1", "b2")
+		if s := getToken(t, app, session, toks[1].ID); s != http.StatusOK {
+			t.Errorf("other-user level-capped token GET status %d, want 200", s)
+		}
+		if s := getToken(t, app, session, toks[2].ID); s != http.StatusNotFound {
+			t.Errorf("full-admin token GET status %d, want 404", s)
+		}
+	})
+
+	t.Run("FullAdminSeesAll", func(t *testing.T) {
+		t.Parallel()
+		app, session, _ := setup(t, "")
+		want(listNames(t, app, session), "v1", "b2", "a1")
+	})
+}
+
 // --- Test: audit attribution ---
 
 func TestV2TokenAuditAttribution(t *testing.T) {
