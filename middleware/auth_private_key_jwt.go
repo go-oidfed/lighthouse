@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"errors"
-	"slices"
 	"time"
 
 	oidfed "github.com/go-oidfed/lib"
@@ -229,10 +228,11 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidRequest("missing 'aud' claim in client assertion")
 	}
 
-	// Validate audience matches this entity
-	audMatch := slices.Contains(aud, a.entityID)
-	if !audMatch {
-		return "", nil, ErrInvalidClient("client assertion audience does not match this entity")
+	// The audience must be this entity and nothing else: the endpoint MUST
+	// NOT accept JWTs containing audience values other than its Entity
+	// Identifier (OpenID Federation 1.1 Section 8.8).
+	if len(aud) != 1 || aud[0] != a.entityID {
+		return "", nil, ErrInvalidClient("client assertion audience must be exactly this entity's identifier")
 	}
 
 	iat, ok := token.IssuedAt()

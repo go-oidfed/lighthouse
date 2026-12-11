@@ -1,0 +1,149 @@
+package lighthouse
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	oidfed "github.com/go-oidfed/lib"
+	"github.com/go-oidfed/lib/jwx"
+	"github.com/go-oidfed/lib/oidfedconst"
+
+	"github.com/go-oidfed/lighthouse/storage"
+	"github.com/go-oidfed/lighthouse/storage/model"
+)
+
+// Tests for the claim and jti checks the private_key_jwt middleware applies
+// to client assertions at federation endpoints, run end to end against an
+// authenticated trust mark status endpoint.
+
+const assertionTestTrustMarkType = "https://refeds.org/assertion-checks"
+
+// assertionClaims are the claims of a test client assertion.
+type assertionClaims struct {
+	aud      []string
+	iat, exp time.Time
+	jti      string
+}
+
+// validAssertionClaims returns claims a correct client sends: aud is the
+// endpoint's entity ID only, a 60 second lifetime and a fresh jti.
+func validAssertionClaims(aud string) assertionClaims {
+	now := time.Now()
+	return assertionClaims{
+		aud: []string{aud},
+		iat: now,
+		exp: now.Add(time.Minute),
+		jti: uuid.NewString(),
+	}
+}
+
+// signAssertion signs a client assertion with the given claims, issued by
+// clientEntityID with its federation key sk.
+func signAssertion(t *testing.T, sk jwx.SigningKey, clientEntityID string, c assertionClaims) string {
+	t.Helper()
+	token, err := jwt.NewBuilder().
+		Issuer(clientEntityID).
+		Subject(clientEntityID).
+		Audience(c.aud).
+		IssuedAt(c.iat).
+		Expiration(c.exp).
+		JwtID(c.jti).
+		Build()
+	require.NoError(t, err)
+
+	pub, err := jwk.PublicKeyOf(sk)
+	require.NoError(t, err)
+	require.NoError(t, jwk.AssignKeyID(pub))
+	kid, _ := pub.KeyID()
+	headers := jws.NewHeaders()
+	require.NoError(t, headers.Set(jws.KeyIDKey, kid))
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.ES256(), sk, jws.WithProtectedHeaders(headers)))
+	require.NoError(t, err)
+	return string(signed)
+}
+
+// assertionTestEnv is an authenticated trust mark status endpoint and a
+// client that is a member of its federation.
+type assertionTestEnv struct {
+	app            *fiber.App
+	clientSK       jwx.SigningKey
+	clientEntityID string
+	entityID       string
+	trustMark      string
+}
+
+func newAssertionTestEnv(t *testing.T, jtiStorage model.JTIStorageBackend, onClientECFetch func()) assertionTestEnv {
+	t.Helper()
+	app, fed, clientSK, clientEntityID, entityID := setupAuthenticatedStatusTestAppWith(t, jtiStorage, onClientECFetch)
+	fed.TrustMarkIssuer.AddTrustMark(oidfed.TrustMarkSpec{TrustMarkType: assertionTestTrustMarkType})
+	tm, _, err := fed.IssueTrustMark(assertionTestTrustMarkType, "https://subject.example")
+	require.NoError(t, err)
+	return assertionTestEnv{
+		app:            app,
+		clientSK:       clientSK,
+		clientEntityID: clientEntityID,
+		entityID:       entityID,
+		trustMark:      tm,
+	}
+}
+
+// assertion signs a client assertion from the env's client.
+func (e assertionTestEnv) assertion(t *testing.T, c assertionClaims) string {
+	t.Helper()
+	return signAssertion(t, e.clientSK, e.clientEntityID, c)
+}
+
+// statusRequest sends a trust mark status request authenticated with the
+// client assertion and returns the HTTP status and the OAuth error code
+// ("" on success).
+func (e assertionTestEnv) statusRequest(t *testing.T, assertion string) (int, string) {
+	t.Helper()
+	body := urlFormValues(
+		"trust_mark", e.trustMark,
+		"client_assertion_type", oidfedconst.OAuthClientAssertionJWTBearer,
+		"client_assertion", assertion,
+	)
+	req := httptest.NewRequest(fiber.MethodPost, "/trust-mark/status", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, respBody := doRequestRaw(t, e.app, req)
+	if resp.StatusCode == http.StatusOK {
+		return resp.StatusCode, ""
+	}
+	var errBody struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	require.NoError(t, json.Unmarshal(respBody, &errBody), "body: %s", string(respBody))
+	t.Logf("%d %s: %s", resp.StatusCode, errBody.Error, errBody.ErrorDescription)
+	return resp.StatusCode, errBody.Error
+}
+
+// TestEndpointAuth_AudienceMustBeOnlyThisEntity: OpenID Federation 1.1 §8.8
+// says the endpoint MUST NOT accept client authentication JWTs containing
+// audience values other than its Entity Identifier.
+func TestEndpointAuth_AudienceMustBeOnlyThisEntity(t *testing.T) {
+	env := newAssertionTestEnv(t, storage.NewJTICacheStorage(), nil)
+
+	c := validAssertionClaims(env.entityID)
+	status, _ := env.statusRequest(t, env.assertion(t, c))
+	assert.Equal(t, http.StatusOK, status, "aud with only this entity")
+
+	c = validAssertionClaims(env.entityID)
+	c.aud = []string{env.entityID, "https://other.example.org"}
+	status, code := env.statusRequest(t, env.assertion(t, c))
+	assert.Equal(t, http.StatusUnauthorized, status, "aud with this entity and another one")
+	assert.Equal(t, "invalid_client", code)
+}
