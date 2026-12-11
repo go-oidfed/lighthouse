@@ -67,7 +67,7 @@ func (fed *LightHouse) AddEnrollRequestEndpoint(
 			case model.StatusActive:
 				ctx.Status(fiber.StatusNoContent)
 				return nil
-			case model.StatusBlocked:
+			case model.StatusBlocked, model.StatusInactive:
 				ctx.Status(fiber.StatusForbidden)
 				return ctx.JSON(
 					oidfed.ErrorInvalidRequest(
@@ -77,7 +77,6 @@ func (fed *LightHouse) AddEnrollRequestEndpoint(
 			case model.StatusPending:
 				ctx.Status(fiber.StatusAccepted)
 				return nil
-			case model.StatusInactive:
 			default:
 			}
 		}
