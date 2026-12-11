@@ -78,6 +78,11 @@ type AdminEvent struct {
 	RequestID    string          `gorm:"size:255" json:"request_id,omitempty"`
 	DataBefore   json.RawMessage `gorm:"type:json" json:"data_before,omitempty"`
 	DataAfter    json.RawMessage `gorm:"type:json" json:"data_after,omitempty"`
+	// PrivilegeGroup is the gate group of the resource this entry mutated,
+	// resolved at capture time from the request path ("" for ungated paths,
+	// "subordinates" for pathless background events). It is internal: the
+	// column and the read-side SQL filter are invisible to API clients.
+	PrivilegeGroup string `gorm:"size:64;index" json:"-"`
 }
 
 // AuditLogQueryOpts contains the filters and pagination for AdminEventStore.List.
@@ -98,6 +103,10 @@ type AuditLogQueryOpts struct {
 	AuthMethod *string
 	// Outcome filters by outcome (success|error).
 	Outcome *string
+	// Groups restricts the result to entries whose privilege_group is in this
+	// set. Nil means unrestricted (full admin/legacy); non-empty means only
+	// entries in the set are visible.
+	Groups []string
 	// Limit is the maximum number of entries to return (default 50, max 100).
 	Limit int
 	// Offset is the number of entries to skip for pagination.

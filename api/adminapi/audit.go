@@ -78,20 +78,21 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 		}
 
 		event := model.AdminEvent{
-			Timestamp:    time.Now().Unix(),
-			Type:         eventType,
-			ResourceType: resourceType,
-			ResourceID:   resourceID,
-			Actor:        actor,
-			AuthMethod:   authMethod,
-			Principal:    principal,
-			Message:      message,
-			Outcome:      model.LogOutcome(status),
-			HTTPMethod:   method,
-			HTTPPath:     c.Path(),
-			RequestID:    requestID,
-			DataBefore:   dataBefore,
-			DataAfter:    dataAfter,
+			Timestamp:      time.Now().Unix(),
+			Type:           eventType,
+			ResourceType:   resourceType,
+			ResourceID:     resourceID,
+			Actor:          actor,
+			AuthMethod:     authMethod,
+			Principal:      principal,
+			Message:        message,
+			Outcome:        model.LogOutcome(status),
+			HTTPMethod:     method,
+			HTTPPath:       c.Path(),
+			RequestID:      requestID,
+			DataBefore:     dataBefore,
+			DataAfter:      dataAfter,
+			PrivilegeGroup: auditRouteGroup(c.Path()),
 		}
 		if aerr := store.Add(event); aerr != nil {
 			// Never fail the request because the audit write failed.
@@ -158,6 +159,18 @@ func splitAuditPath(path string) []string {
 		}
 	}
 	return segments
+}
+
+// auditRouteGroup resolves the gate group of an audit entry from its stored
+// request path, so level-capped readers can scope the log to groups they
+// hold. Ungated or prefix-less paths return "".
+func auditRouteGroup(path string) string {
+	segs := splitAuditPath(path)
+	if len(segs) == 0 {
+		return ""
+	}
+	g, _ := privilegeGroupForPath("/" + strings.Join(segs, "/"))
+	return g
 }
 
 // verbByMethod maps an HTTP method to its base audit event type.

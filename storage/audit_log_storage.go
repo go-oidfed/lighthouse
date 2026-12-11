@@ -63,6 +63,9 @@ func (s *AuditLogStorage) List(opts model.AuditLogQueryOpts) ([]model.AdminEvent
 	if opts.Outcome != nil && *opts.Outcome != "" {
 		query = query.Where("outcome = ?", *opts.Outcome)
 	}
+	if len(opts.Groups) > 0 {
+		query = query.Where("privilege_group IN ?", opts.Groups)
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {

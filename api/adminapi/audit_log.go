@@ -26,9 +26,27 @@ func (h *auditLogHandlers) get(c fiber.Ctx) error {
 		return nil
 	}
 
-	events, total, err := h.store.List(opts)
-	if err != nil {
-		return writeServerError(c, err)
+	// Level-capped viewers see only entries whose privilege group they hold.
+	// A legacy full admin (nil) passes no group filter and sees everything.
+	viewer := principalPrivileges(c)
+	groups := allowableAuditGroups(viewer) // nil for full admin
+	empty := len(viewer) > 0 && len(groups) == 0
+	if empty {
+		opts.Groups = []string{} // not queried; keeps intent explicit
+	} else if groups != nil {
+		opts.Groups = groups
+	}
+
+	var events []model.AdminEvent
+	var total int64
+	if empty {
+		events, total = []model.AdminEvent{}, 0
+	} else {
+		var err error
+		events, total, err = h.store.List(opts)
+		if err != nil {
+			return writeServerError(c, err)
+		}
 	}
 	if events == nil {
 		events = []model.AdminEvent{}
@@ -91,4 +109,20 @@ func normalizeAuditLimit(limit int) int {
 		return 100
 	}
 	return limit
+}
+
+// allowableAuditGroups returns the gate groups whose entries a viewer may
+// read — its own effective grants (implications included). A nil viewer (full
+// admin) returns nil, meaning unrestricted.
+func allowableAuditGroups(viewer []model.Privilege) []string {
+	if len(viewer) == 0 {
+		return nil
+	}
+	var out []string
+	for _, g := range privilegeGroups {
+		if privilegesAllow(viewer, g, model.PrivilegeModeRO) {
+			out = append(out, g)
+		}
+	}
+	return out
 }

@@ -770,3 +770,102 @@ func TestV2TokenListFilters(t *testing.T) {
 		t.Errorf("limit/offset: got %v (total %d), want 2 of 3", names(items), total)
 	}
 }
+
+// --- Test: audit-log read scoping ---
+
+// TestV2AuditLogReadScoping verifies that a level-capped viewer sees only
+// audit entries whose privilege group it holds (page contents and
+// pagination.total), while a legacy full admin (empty grants) sees every
+// entry.
+func TestV2AuditLogReadScoping(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, viewerPrivs string) (*fiber.App, string) {
+		t.Helper()
+		// The viewer is a service token carrying its own grants, so the
+		// viewer's privileges derive from the token, not the users store.
+		tokenStore := newMockTokenStore()
+		value, h, err := generateTokenValue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokenStore.addToken(&model.Token{
+			Kind: model.TokenKindService, Name: "viewer", OwnerUsername: "viewer",
+			TokenHash: h, Privileges: viewerPrivs,
+		})
+		app, audit := v2AuthApp(t, noUsersStore(), tokenStore)
+		for _, e := range []model.AdminEvent{
+			{Timestamp: 1, Type: model.EventTypeUpdated, ResourceType: "user", ResourceID: "alice",
+				Actor: "root", AuthMethod: model.AuthMethodSession, Outcome: model.OutcomeSuccess,
+				HTTPMethod: "PATCH", HTTPPath: "/api/admin/v2/users/alice", PrivilegeGroup: "users"},
+			{Timestamp: 2, Type: model.EventTypeCreated, ResourceType: "token", ResourceID: "ci-deploy",
+				Actor: "root", AuthMethod: model.AuthMethodService, Outcome: model.OutcomeSuccess,
+				HTTPMethod: "POST", HTTPPath: "/api/admin/v2/tokens/", PrivilegeGroup: "tokens"},
+			{Timestamp: 3, Type: model.EventTypeJWKSRefreshed, ResourceType: "subordinate", ResourceID: "https://sp.example",
+				Actor: "https://sp.example", AuthMethod: model.AuthMethodSystem, Outcome: model.OutcomeSuccess,
+				HTTPPath: "/api/admin/v2/subordinates/", PrivilegeGroup: "subordinates"},
+			{Timestamp: 4, Type: model.EventTypeUpdated, ResourceType: "user", ResourceID: "alice",
+				Actor: "alice", AuthMethod: model.AuthMethodSession, Outcome: model.OutcomeSuccess,
+				HTTPPath: "/api/admin/v2/login", PrivilegeGroup: ""},
+		} {
+			if err := audit.Add(e); err != nil {
+				t.Fatalf("seed audit entry: %v", err)
+			}
+		}
+		return app, value
+	}
+
+	fetch := func(t *testing.T, app *fiber.App, bearer string) ([]string, int64) {
+		t.Helper()
+		req := bearerReq(t, "GET", "/api/admin/v2/auditlog", bearer)
+		body := doStatus(t, app, req, http.StatusOK)
+		var got auditListResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("parse audit log: %v", err)
+		}
+		paths := make([]string, 0, len(got.Events))
+		for _, e := range got.Events {
+			paths = append(paths, e.HTTPPath)
+		}
+		return paths, got.Pagination.Total
+	}
+
+	t.Run("LevelCappedUsersRO", func(t *testing.T) {
+		t.Parallel()
+		app, bearer := setup(t, "users:ro")
+		paths, total := fetch(t, app, bearer)
+		if total != 1 || len(paths) != 1 || paths[0] != "/api/admin/v2/users/alice" {
+			t.Errorf("paths=%v total=%d, want only the users entry (total 1)", paths, total)
+		}
+	})
+
+	t.Run("FullAdminSeesAll", func(t *testing.T) {
+		t.Parallel()
+		app, bearer := setup(t, "")
+		paths, total := fetch(t, app, bearer)
+		if total != 4 || len(paths) != 4 {
+			t.Fatalf("paths=%v total=%d, want all 4 entries", paths, total)
+		}
+		seen := map[string]bool{}
+		for _, p := range paths {
+			seen[p] = true
+		}
+		for _, want := range []string{
+			"/api/admin/v2/users/alice", "/api/admin/v2/tokens/",
+			"/api/admin/v2/subordinates/", "/api/admin/v2/login",
+		} {
+			if !seen[want] {
+				t.Errorf("full admin missing entry %s (got %v)", want, paths)
+			}
+		}
+	})
+
+	t.Run("AuditlogROOnlySeesNothing", func(t *testing.T) {
+		t.Parallel()
+		app, bearer := setup(t, "auditlog:ro")
+		paths, total := fetch(t, app, bearer)
+		if total != 0 || len(paths) != 0 {
+			t.Errorf("paths=%v total=%d, want empty log (total 0)", paths, total)
+		}
+	})
+}

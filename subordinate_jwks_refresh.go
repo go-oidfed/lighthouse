@@ -48,13 +48,14 @@ func recordSubordinateAuditSystemEvent(
 	}
 	if err := store.Add(
 		model.AdminEvent{
-			Timestamp:    unix,
-			Type:         eventType,
-			ResourceType: "subordinate",
-			ResourceID:   resourceID,
-			Actor:        entityID,
-			AuthMethod:   model.AuthMethodSystem,
-			Message:      message,
+			Timestamp:      unix,
+			Type:           eventType,
+			ResourceType:   "subordinate",
+			ResourceID:     resourceID,
+			Actor:          entityID,
+			AuthMethod:     model.AuthMethodSystem,
+			Message:        message,
+			PrivilegeGroup: "subordinates",
 		},
 	); err != nil {
 		log.Warn().Err(err).Str("type", eventType).Msg("failed to record admin audit event")

@@ -25,6 +25,14 @@
   mutation with actor, outcome, `X-Audit-Message` and `data_before`/`data_after`
   snapshots. The admin API surfaces are version-selectable via the
   `admin.versions` config list (`v1`, `v2`, both — the default).
+- **Level-capped audit-log reads (v2).** `GET /api/admin/v2/auditlog` now
+  shows a capped viewer only entries whose resource's privilege group it holds
+  (page contents and `pagination.total` included); legacy full admins are
+  unchanged. Each entry records its privilege group at capture time via the new
+  internal `admin_events.privilege_group` column
+  (`MIGRATION_auditlog_privilege_group.sql`); ungated entries (`/login`,
+  `/logout`) and pre-existing rows are full-admin-only, and a principal
+  holding no operational group (e.g. only `auditlog:ro`) sees an empty log.
 - **v1 keeps its legacy subordinate history.** `GET
   /api/v1/admin/subordinates/{id}/history` and the subordinate event system
   are retained on v1; audit logging and the new aggregate/feature routes
