@@ -36,8 +36,33 @@ var privilegeImplies = map[string][]string{
 // privilegeGroups is the fixed order of every gated route-group, used by
 // GET /info to report the caller's effective privileges.
 var privilegeGroups = []string{
-	"users", "keys", "kms", "subordinates", "enroll_check", "trust_marks",
-	"trust_anchors", "federation_endpoints", "auditlog", "tokens", "stats",
+	"users", "entity_configuration", "authority_hints", "keys", "kms",
+	"subordinates", "enroll_check", "trust_marks", "trust_anchors",
+	"federation_endpoints", "auditlog", "tokens", "stats",
+}
+
+// privilegeGroupSet is the accepted set of grant group names. Grants naming
+// anything outside this set (e.g. a feature like "conditional_status" that is
+// not a route group) are meaningless and dropped on canonicalization.
+var privilegeGroupSet = func() map[string]bool {
+	set := make(map[string]bool, len(privilegeGroups))
+	for _, g := range privilegeGroups {
+		set[g] = true
+	}
+	return set
+}()
+
+// filterKnownGroups drops grants that do not name a gated route-group. It is
+// applied when storing privileges so stale/unknown grants (e.g.
+// "conditional_status:rw") never persist.
+func filterKnownGroups(grants []model.Privilege) []model.Privilege {
+	out := grants[:0]
+	for _, g := range grants {
+		if privilegeGroupSet[g.Name] {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // principalPrivileges returns the authenticated principal's parsed grants, or
@@ -110,6 +135,8 @@ type privilegePathRule struct {
 // patterns must precede broader ones (e.g. the subordinate enroll-check
 // before generic /subordinates).
 var privilegePathRules = []privilegePathRule{
+	{hasPrefix("/entity-configuration"), "entity_configuration"},
+	{hasPrefix("/authorities"), "authority_hints"},
 	{hasPrefix("/entity-configuration/jwks"), "keys"},
 	{containsSubpath("/enroll-check"), "enroll_check"},
 	{hasPrefix("/subordinates"), "subordinates"},

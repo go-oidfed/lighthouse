@@ -46,6 +46,13 @@ func privilegeApp(t *testing.T, users model.UsersStore, tokens model.TokenStore)
 	grp.Post("/subordinates", echo)
 	grp.Get("/subordinates/:id/enroll-check", echo)
 	grp.Get("/auditlog", echo)
+	grp.Get("/trust-anchors", echo)
+	grp.Post("/trust-anchors", echo)
+	grp.Get("/authorities", echo)
+	grp.Post("/authorities", echo)
+	grp.Get("/entity-configuration", echo)
+	grp.Get("/entity-configuration/config", echo)
+	grp.Post("/entity-configuration", echo)
 	grp.Get("/stats/summary", echo)
 	grp.Get("/info", echo) // ungated
 	return app
@@ -186,7 +193,49 @@ func TestPrivilegeEnforcement(t *testing.T) {
 		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/subordinates/42/enroll-check", val), http.StatusForbidden)
 	})
 
-	t.Run("StatsGatedLikeAnyGroup", func(t *testing.T) {
+	t.Run("AuthoritiesAndEntityConfigRequireOwnPrivilege", func(t *testing.T) {
+		t.Parallel()
+		// entity_configuration:rw is NOT enough to touch authorities or others.
+		valEC, storeEC := mkService("entity_configuration:rw")
+		appEC := privilegeApp(t, privilegeUsers(""), storeEC)
+		doStatus(t, appEC, bearerReq(t, "GET", "/api/admin/v2/entity-configuration", valEC), http.StatusOK)
+		doStatus(t, appEC, bearerReq(t, "POST", "/api/admin/v2/entity-configuration", valEC), http.StatusOK)
+		doStatus(t, appEC, bearerReq(t, "GET", "/api/admin/v2/authorities", valEC), http.StatusForbidden)
+		doStatus(t, appEC, bearerReq(t, "GET", "/api/admin/v2/trust-anchors", valEC), http.StatusForbidden)
+
+		// subordinates:rw is not enough to touch entity-config or authorities.
+		valSub, storeSub := mkService("subordinates:rw")
+		appSub := privilegeApp(t, privilegeUsers(""), storeSub)
+		doStatus(t, appSub, bearerReq(t, "GET", "/api/admin/v2/authorities", valSub), http.StatusForbidden)
+		doStatus(t, appSub, bearerReq(t, "GET", "/api/admin/v2/entity-configuration", valSub), http.StatusForbidden)
+
+		// authority_hints:ro grants authorities reads but not writes/entity-config.
+		valAH, storeAH := mkService("authority_hints:ro")
+		appAH := privilegeApp(t, privilegeUsers(""), storeAH)
+		doStatus(t, appAH, bearerReq(t, "GET", "/api/admin/v2/authorities", valAH), http.StatusOK)
+		doStatus(t, appAH, bearerReq(t, "POST", "/api/admin/v2/authorities", valAH), http.StatusForbidden)
+		doStatus(t, appAH, bearerReq(t, "GET", "/api/admin/v2/entity-configuration", valAH), http.StatusForbidden)
+	})
+
+	t.Run("TrustAnchorsRequireOwnPrivilege", func(t *testing.T) {
+		t.Parallel()
+		// A limited principal with an unrelated grant is denied trust-anchors.
+		valAny, store := mkService("users:rw")
+		app := privilegeApp(t, privilegeUsers(""), store)
+		doStatus(t, app, bearerReq(t, "GET", "/api/admin/v2/trust-anchors", valAny), http.StatusForbidden)
+		doStatus(t, app, bearerReq(t, "POST", "/api/admin/v2/trust-anchors", valAny), http.StatusForbidden)
+		// Grants trust_anchors:ro → reads allowed, writes still denied.
+		valRO, storeRO := mkService("trust_anchors:ro")
+		appRO := privilegeApp(t, privilegeUsers(""), storeRO)
+		doStatus(t, appRO, bearerReq(t, "GET", "/api/admin/v2/trust-anchors", valRO), http.StatusOK)
+		doStatus(t, appRO, bearerReq(t, "POST", "/api/admin/v2/trust-anchors", valRO), http.StatusForbidden)
+		// trust_anchors:rw → reads and writes allowed.
+		valRW, storeRW := mkService("trust_anchors:rw")
+		appRW := privilegeApp(t, privilegeUsers(""), storeRW)
+		doStatus(t, appRW, bearerReq(t, "POST", "/api/admin/v2/trust-anchors", valRW), http.StatusOK)
+	})
+
+	t.Run("StatsGatedWithUnrelatedGrant", func(t *testing.T) {
 		t.Parallel()
 		val, store := mkService("tokens:ro")
 		app := privilegeApp(t, privilegeUsers(""), store)

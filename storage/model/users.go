@@ -33,8 +33,10 @@ type UsersStore interface {
 	List() ([]User, error)
 	// Get returns a user by username
 	Get(username string) (*User, error)
-	// Create creates a user; the implementation must hash the password
-	Create(username, password, displayName string) (*User, error)
+	// Create creates a user; the implementation must hash the password.
+	// privileges, when non-nil, is a validated serialized privilege list to
+	// store at creation time (nil stores none, i.e. legacy full admin).
+	Create(username, password, displayName string, privileges *string) (*User, error)
 	// Update updates username/display name, optionally password, disabled and
 	// privileges. A nil pointer leaves the field unchanged; privileges is
 	// expected to be a valid serialized privilege list (or empty to clear).

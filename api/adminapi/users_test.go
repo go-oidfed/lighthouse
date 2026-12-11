@@ -116,7 +116,7 @@ func TestCreateUser(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			CreateFunc: func(username, _, displayName string) (*model.User, error) {
+			CreateFunc: func(username, _, displayName string, _ *string) (*model.User, error) {
 				return &model.User{
 					ID:          1,
 					Username:    username,
@@ -208,7 +208,7 @@ func TestCreateUser(t *testing.T) {
 	t.Run("ConflictAlreadyExists", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			CreateFunc: func(_, _, _ string) (*model.User, error) {
+			CreateFunc: func(_, _, _ string, _ *string) (*model.User, error) {
 				return nil, model.AlreadyExistsError("user already exists")
 			},
 		}
@@ -232,7 +232,7 @@ func TestCreateUser(t *testing.T) {
 	t.Run("InternalError", func(t *testing.T) {
 		t.Parallel()
 		store := &mockUsersStore{
-			CreateFunc: func(_, _, _ string) (*model.User, error) {
+			CreateFunc: func(_, _, _ string, _ *string) (*model.User, error) {
 				return nil, fiber.ErrInternalServerError
 			},
 		}

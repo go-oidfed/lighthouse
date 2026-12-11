@@ -144,7 +144,7 @@ func oneUserStore(username, password string) *mockUsersStore {
 			}
 			return nil, model.NotFoundError(name)
 		},
-		CreateFunc: func(u, p, dn string) (*model.User, error) {
+		CreateFunc: func(u, p, dn string, _ *string) (*model.User, error) {
 			return &model.User{Username: u}, nil
 		},
 	}
@@ -445,12 +445,17 @@ func TestV2ServiceTokenCRUD(t *testing.T) {
 		t.Fatal("creation did not return a raw token value")
 	}
 
-	// List defaults to service tokens only.
+	// List defaults to service tokens only (paginated envelope).
 	body = doStatus(t, app, auth(httptest.NewRequest("GET", "/api/admin/v2/tokens/", http.NoBody)), http.StatusOK)
-	var list []map[string]any
-	_ = json.Unmarshal(body, &list)
-	if len(list) != 1 || list[0]["kind"] != model.TokenKindService {
-		t.Errorf("list = %+v, want the one service token", list)
+	var env struct {
+		Items      []map[string]any `json:"items"`
+		Pagination struct {
+			Total int `json:"total"`
+		} `json:"pagination"`
+	}
+	_ = json.Unmarshal(body, &env)
+	if len(env.Items) != 1 || env.Items[0]["kind"] != model.TokenKindService || env.Pagination.Total != 1 {
+		t.Errorf("env = %+v, want the one service token", env)
 	}
 
 	// The raw value authenticates.
@@ -524,5 +529,71 @@ func TestV2TokenAuditAttribution(t *testing.T) {
 	}
 	if evs[0].Principal != "console" {
 		t.Errorf("service principal = %q, want the token name", evs[0].Principal)
+	}
+}
+
+// --- Test: token list filters + pagination ---
+
+func TestV2TokenListFilters(t *testing.T) {
+	t.Parallel()
+	store := newMockTokenStore()
+	sessionValue := mkSessionToken(t, store, "alice")
+	app, _ := v2AuthApp(t, oneUserStore("alice", "pw"), store)
+	auth := func(req *http.Request) *http.Request {
+		req.Header.Set("Authorization", "Bearer "+sessionValue)
+		return req
+	}
+
+	now := time.Now()
+	p := func(v time.Time) *time.Time { return &v }
+	for _, tk := range []*model.Token{
+		{Kind: model.TokenKindService, Name: "ci-deploy", Actor: "tester", Privileges: "auditlog:ro"},
+		{Kind: model.TokenKindService, Name: "backup", Actor: "ops", Privileges: "keys:ro", ExpiresAt: p(now.Add(-time.Hour))},
+		{Kind: model.TokenKindService, Name: "old-api", Actor: "alice", Privileges: "stats:ro", RevokedAt: p(now.Add(-time.Minute))},
+	} {
+		store.addToken(tk)
+	}
+
+	get := func(qs string) (items []map[string]any, total int) {
+		body := doStatus(t, app, auth(httptest.NewRequest("GET", "/api/admin/v2/tokens/"+qs, http.NoBody)), http.StatusOK)
+		var env struct {
+			Items      []map[string]any `json:"items"`
+			Pagination struct {
+				Total int `json:"total"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return env.Items, env.Pagination.Total
+	}
+	names := func(items []map[string]any) []string {
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			out = append(out, it["name"].(string))
+		}
+		return out
+	}
+
+	if items, total := get(""); len(items) != 3 || total != 3 {
+		t.Errorf("default: got %v (total %d), want 3 service tokens", names(items), total)
+	}
+	if items, _ := get("?status=expired"); len(items) != 1 || items[0]["name"] != "backup" {
+		t.Errorf("status=expired: got %v", names(items))
+	}
+	if items, _ := get("?status=revoked"); len(items) != 1 || items[0]["name"] != "old-api" {
+		t.Errorf("status=revoked: got %v", names(items))
+	}
+	if items, _ := get("?privilege=auditlog"); len(items) != 1 || items[0]["name"] != "ci-deploy" {
+		t.Errorf("privilege=auditlog: got %v", names(items))
+	}
+	if items, _ := get("?name=dep"); len(items) != 1 || items[0]["name"] != "ci-deploy" {
+		t.Errorf("name=dep: got %v", names(items))
+	}
+	if items, _ := get("?actor=alice"); len(items) != 1 || items[0]["name"] != "old-api" {
+		t.Errorf("actor=alice: got %v", names(items))
+	}
+	if items, total := get("?limit=2&offset=1"); len(items) != 2 || total != 3 {
+		t.Errorf("limit/offset: got %v (total %d), want 2 of 3", names(items), total)
 	}
 }

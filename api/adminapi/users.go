@@ -24,9 +24,10 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 	)
 
 	type createReq struct {
-		Username    string `json:"username"`
-		Password    string `json:"password"`
-		DisplayName string `json:"display_name"`
+		Username    string  `json:"username"`
+		Password    string  `json:"password"`
+		DisplayName string  `json:"display_name"`
+		Privileges  *string `json:"privileges"`
 	}
 	g.Post(
 		"/", func(c fiber.Ctx) error {
@@ -37,7 +38,11 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			if req.Username == "" || req.Password == "" {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("username and password are required"))
 			}
-			u, err := users.Create(req.Username, req.Password, req.DisplayName)
+			privCanonical, err := canonicalizePrivileges(req.Privileges)
+			if err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
+			}
+			u, err := users.Create(req.Username, req.Password, req.DisplayName, privCanonical)
 			if err != nil {
 				if _, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 					return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest("user already exists"))
@@ -63,17 +68,9 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
 			// Validate + canonicalize the privilege list before storing it.
-			var privCanonical *string
-			if req.Privileges != nil {
-				parsed, err := model.ParsePrivileges(*req.Privileges)
-				if err != nil {
-					return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
-				}
-				ser, err := model.SerializePrivileges(parsed)
-				if err != nil {
-					return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
-				}
-				privCanonical = &ser
+			privCanonical, err := canonicalizePrivileges(req.Privileges)
+			if err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 			}
 			before, _ := users.Get(username)
 			u, err := users.Update(username, req.DisplayName, req.Password, req.Disabled, privCanonical)
@@ -117,4 +114,24 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 			return c.SendStatus(fiber.StatusNoContent)
 		},
 	)
+}
+
+// canonicalizePrivileges validates and serializes a privilege list for storage.
+// A nil input (privileges omitted) returns nil so the store leaves the field
+// unchanged; an empty/blank string is kept as-is (clears to legacy full admin).
+// Grants naming a non-route-group (e.g. the "conditional_status" feature) are
+// dropped so unknown grants never persist.
+func canonicalizePrivileges(privileges *string) (*string, error) {
+	if privileges == nil {
+		return nil, nil
+	}
+	parsed, err := model.ParsePrivileges(*privileges)
+	if err != nil {
+		return nil, err
+	}
+	ser, err := model.SerializePrivileges(filterKnownGroups(parsed))
+	if err != nil {
+		return nil, err
+	}
+	return &ser, nil
 }

@@ -3,6 +3,7 @@ package adminapi
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -49,7 +50,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 			if err != nil {
 				return writeBadRequest(c, err.Error())
 			}
-			privileges, err = model.SerializePrivileges(parsed)
+			privileges, err = model.SerializePrivileges(filterKnownGroups(parsed))
 			if err != nil {
 				return writeServerError(c, err)
 			}
@@ -100,7 +101,63 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		if err != nil {
 			return writeServerError(c, err)
 		}
-		return c.JSON(list)
+
+		now := time.Now()
+		name := strings.TrimSpace(c.Query("name"))
+		actor := strings.TrimSpace(c.Query("actor"))
+		status := strings.TrimSpace(c.Query("status"))
+		priv := strings.TrimSpace(c.Query("privilege"))
+		nf, af := strings.ToLower(name), strings.ToLower(actor)
+		filtered := make([]model.Token, 0, len(list))
+		for _, t := range list {
+			if name != "" && !strings.Contains(strings.ToLower(t.Name), nf) {
+				continue
+			}
+			if actor != "" && !strings.Contains(strings.ToLower(t.Actor), af) {
+				continue
+			}
+			if status != "" && tokenStatus(t, now) != status {
+				continue
+			}
+			if priv != "" && !grantedGroup(t.Privileges, priv) {
+				continue
+			}
+			filtered = append(filtered, t)
+		}
+		list = filtered
+
+		// Paginate (limit/offset), defaulting to all if unspecified.
+		limit := len(list)
+		offset := 0
+		if l := c.Query("limit"); l != "" {
+			n, err := strconv.Atoi(l)
+			if err != nil || n < 1 {
+				return writeBadRequest(c, "limit must be a positive integer")
+			}
+			limit = n
+		}
+		if o := c.Query("offset"); o != "" {
+			n, err := strconv.Atoi(o)
+			if err != nil || n < 0 {
+				return writeBadRequest(c, "offset must be a non-negative integer")
+			}
+			offset = n
+		}
+		if offset > len(list) {
+			offset = len(list)
+		}
+		end := offset + limit
+		if end > len(list) {
+			end = len(list)
+		}
+		return c.JSON(fiber.Map{
+			"items": list[offset:end],
+			"pagination": fiber.Map{
+				"total":  len(list),
+				"limit":  limit,
+				"offset": offset,
+			},
+		})
 	})
 
 	g.Get("/:id", func(c fiber.Ctx) error {
@@ -126,4 +183,35 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 		}
 		return c.SendStatus(http.StatusNoContent)
 	})
+}
+
+// tokenStatus derives the display status of a token: revoked (explicitly
+// revoked), expired (past its expiry), or active.
+func tokenStatus(t model.Token, now time.Time) string {
+	if t.RevokedAt != nil {
+		return "revoked"
+	}
+	if t.ExpiresAt != nil && t.ExpiresAt.Before(now) {
+		return "expired"
+	}
+	return "active"
+}
+
+// grantedGroup reports whether a serialized privilege list grants the named
+// route-group. Empty privileges (legacy full admin) match every group.
+func grantedGroup(privileges, group string) bool {
+	if privileges == "" {
+		return true
+	}
+	for _, part := range strings.Split(privileges, ",") {
+		p := strings.TrimSpace(part)
+		name := p
+		if i := strings.LastIndex(p, ":"); i >= 0 {
+			name = p[:i]
+		}
+		if name == group {
+			return true
+		}
+	}
+	return false
 }

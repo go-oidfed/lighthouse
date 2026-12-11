@@ -390,7 +390,10 @@ paths:
       tags:
         - Tokens
       summary: List tokens
-      description: Lists tokens (never the raw values). Defaults to service tokens.
+      description: >-
+        Lists tokens (never the raw values). Defaults to service tokens.
+        Results are filtered by the given parameters, then paginated via
+        `limit`/`offset`. The response is an envelope `{items, pagination}`.
       security:
         - basicAuth: []
         - sessionToken: []
@@ -402,40 +405,87 @@ paths:
           schema:
             type: string
             enum: [service, session]
+        - name: name
+          in: query
+          description: Substring filter on the token name (case-insensitive).
+          schema:
+            type: string
+        - name: actor
+          in: query
+          description: Substring filter on the actor (case-insensitive).
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: "Filter by status: active, expired, or revoked."
+          schema:
+            type: string
+            enum: [active, expired, revoked]
+        - name: privilege
+          in: query
+          description: >-
+            Include only tokens that grant this privilege route-group (or the
+            legacy full-admin tokens that grant everything).
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Max number of items per page (default = all).
+          schema:
+            type: integer
+            minimum: 1
+        - name: offset
+          in: query
+          description: Number of items to skip (default 0).
+          schema:
+            type: integer
+            minimum: 0
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id:
-                      type: integer
-                    kind:
-                      type: string
-                      enum: [service, session]
-                    name:
-                      type: string
-                    actor:
-                      type: string
-                    allow_actor_override:
-                      type: boolean
-                    owner_username:
-                      type: string
-                    privileges:
-                      type: string
-                    created_at:
-                      type: string
-                      format: date-time
-                    expires_at:
-                      type: string
-                      format: date-time
-                    revoked_at:
-                      type: string
-                      format: date-time
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        kind:
+                          type: string
+                          enum: [service, session]
+                        name:
+                          type: string
+                        actor:
+                          type: string
+                        allow_actor_override:
+                          type: boolean
+                        owner_username:
+                          type: string
+                        privileges:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        expires_at:
+                          type: string
+                          format: date-time
+                        revoked_at:
+                          type: string
+                          format: date-time
+                  pagination:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      limit:
+                        type: integer
+                      offset:
+                        type: integer
   /api/admin/v2/tokens/{id}:
     get:
       tags:
