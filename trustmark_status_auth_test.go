@@ -40,6 +40,16 @@ import (
 // resolve the client's trust chain.
 func setupAuthenticatedStatusTestApp(t *testing.T) (*fiber.App, *LightHouse, jwx.SigningKey, string, string) {
 	t.Helper()
+	return setupAuthenticatedStatusTestAppWith(t, storage.NewJTICacheStorage(), nil)
+}
+
+// setupAuthenticatedStatusTestAppWith is setupAuthenticatedStatusTestApp with
+// the given JTI storage; onClientECFetch, if not nil, is called each time the
+// client's entity configuration is fetched, before it is served.
+func setupAuthenticatedStatusTestAppWith(
+	t *testing.T, jtiStorage model.JTIStorageBackend, onClientECFetch func(),
+) (*fiber.App, *LightHouse, jwx.SigningKey, string, string) {
+	t.Helper()
 
 	// Server entity (the trust anchor / status endpoint operator). Its entity
 	// configuration is served over real HTTP: the trust resolver fetches the
@@ -73,6 +83,9 @@ func setupAuthenticatedStatusTestApp(t *testing.T) (*fiber.App, *LightHouse, jwx
 	// Client leaf entity, served over real HTTP for trust chain resolution.
 	clientECServer := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) {
+			if onClientECFetch != nil {
+				onClientECFetch()
+			}
 			w.Header().Set("Content-Type", oidfedconst.ContentTypeEntityStatement)
 			_, _ = w.Write(signTestEntityConfigurationWithMetadata(t, clientSK, clientEntityID, serverEntityID))
 		},
@@ -98,7 +111,7 @@ func setupAuthenticatedStatusTestApp(t *testing.T) (*fiber.App, *LightHouse, jwx
 		TrustMarkIssuer:  oidfed.NewTrustMarkIssuer(serverEntityID, gs.TrustMarkSigner(), nil),
 		trustAnchorRepo:  repo,
 		storages: model.Backends{
-			JTI: storage.NewJTICacheStorage(),
+			JTI: jtiStorage,
 		},
 		fedMetadata: oidfed.FederationEntityMetadata{},
 	}
