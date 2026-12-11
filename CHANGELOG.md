@@ -61,6 +61,14 @@
 
 ### Bug Fixes
 
+- **Audit-log snapshots no longer expose GORM-managed timestamps, and
+  no-op mutations are not recorded.** `data_before`/`data_after` on
+  `GET /api/admin/v2/auditlog` omit `created_at`/`updated_at` (at any nesting
+  depth), and a mutation whose before/after snapshots are identical (an
+  effective no-op — a PATCH/PUT that writes the same state, where GORM only
+  bumped `updated_at`) produces no audit entry at all. Creates, deletes, and
+  genuine changes are still logged.
+
 - **Trust mark types with no linked issuers are now published as issuable by
   all entities.** The Entity Configuration's `trust_mark_issuers` now emits
   `"*"` for a type that has no authorized issuers (previously the type was

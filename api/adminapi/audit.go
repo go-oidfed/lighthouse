@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"bytes"
 	"strings"
 	"time"
 
@@ -75,6 +76,14 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 		}
 		if v, ok := c.Locals(localsKeyAuditDataAfter).([]byte); ok {
 			dataAfter = v
+		}
+
+		// A mutation that produced no effective change — identical before/after
+		// snapshots (housekeeping timestamps already stripped) — records nothing
+		// to audit. Creates and deletes (one snapshot nil) always log, as do
+		// mutations whose handler captured no snapshots (cannot prove no-op).
+		if dataBefore != nil && dataAfter != nil && bytes.Equal(dataBefore, dataAfter) {
+			return err
 		}
 
 		event := model.AdminEvent{

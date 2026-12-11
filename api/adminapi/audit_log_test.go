@@ -89,10 +89,14 @@ func auditE2EApp(t *testing.T) (*fiber.App, testBackends) {
 		return c.SendStatus(http.StatusOK)
 	})
 	app.Put("/subordinates/:subordinateID/status", func(c fiber.Ctx) error {
-		// A real handler snapshots the subordinate before/after the change.
+		// A real handler snapshots the subordinate before/after the change:
+		// the status mutation flips the effective state, so the after snapshot
+		// differs from the before (otherwise the no-op drop would suppress it).
 		if info, err := backends.Subordinates.GetByDBID(c.Params("subordinateID")); err == nil && info != nil {
+			after := *info
+			after.Status = model.StatusBlocked
 			SetAuditDataBefore(c, info)
-			SetAuditDataAfter(c, info)
+			SetAuditDataAfter(c, &after)
 		}
 		return c.SendStatus(http.StatusNoContent)
 	})
@@ -437,4 +441,74 @@ func doAuditLog(t *testing.T, app *fiber.App, query string) []byte {
 		t.Fatalf("GET /auditlog%s status = %d: %s", q, resp.StatusCode, body)
 	}
 	return body
+}
+
+// TestAuditNoChangeNotRecorded verifies that a mutation whose before/after
+// snapshots are identical (an effective no-op, e.g. an idempotent PATCH or
+// PUT with the same body) is not recorded; creates, deletes, and genuine
+// changes still are.
+func TestAuditNoChangeNotRecorded(t *testing.T) {
+	t.Parallel()
+	store, err := storage.NewStorage(storage.Config{Driver: storage.DriverSQLite, DSN: fmt.Sprintf("file:auditnoop-%s?mode=memory&cache=shared", t.Name())})
+	if err != nil {
+		t.Fatalf("create storage: %v", err)
+	}
+	audit := store.AuditLogStorage()
+	app := fiber.New()
+	app.Use(auditMiddleware(audit))
+	app.Put("/subordinates/:id/status", func(c fiber.Ctx) error {
+		// Effective no-op: identical state before and after.
+		SetAuditDataBefore(c, map[string]any{"entity_id": "e", "status": "active"})
+		SetAuditDataAfter(c, map[string]any{"entity_id": "e", "status": "active"})
+		return c.SendStatus(http.StatusNoContent)
+	})
+	app.Put("/subordinates/:id/status2", func(c fiber.Ctx) error {
+		// Real change: status flips.
+		SetAuditDataBefore(c, map[string]any{"entity_id": "e", "status": "active"})
+		SetAuditDataAfter(c, map[string]any{"entity_id": "e", "status": "inactive"})
+		return c.SendStatus(http.StatusNoContent)
+	})
+	app.Post("/subordinates", func(c fiber.Ctx) error {
+		// Create: no before state.
+		SetAuditDataAfter(c, map[string]any{"entity_id": "e"})
+		return c.SendStatus(http.StatusCreated)
+	})
+	app.Delete("/subordinates/:id", func(c fiber.Ctx) error {
+		// Delete: no after state.
+		SetAuditDataBefore(c, map[string]any{"entity_id": "e"})
+		return c.SendStatus(http.StatusNoContent)
+	})
+
+	registerAuditLog(app, "/auditlog", audit)
+
+	doStatus(t, app, httptest.NewRequest("PUT", "/subordinates/1/status", http.NoBody), http.StatusNoContent)
+	if total := auditLogTotal(t, app); total != 0 {
+		t.Fatalf("no-op recorded: total = %d, want 0", total)
+	}
+	// A second identical no-op still records nothing.
+	doStatus(t, app, httptest.NewRequest("PUT", "/subordinates/1/status", http.NoBody), http.StatusNoContent)
+	if total := auditLogTotal(t, app); total != 0 {
+		t.Fatalf("second no-op recorded: total = %d, want 0", total)
+	}
+	// A genuine change logs.
+	doStatus(t, app, httptest.NewRequest("PUT", "/subordinates/1/status2", http.NoBody), http.StatusNoContent)
+	if total := auditLogTotal(t, app); total != 1 {
+		t.Fatalf("real change not recorded: total = %d, want 1", total)
+	}
+	// Creates and deletes always log.
+	doStatus(t, app, httptest.NewRequest("POST", "/subordinates", http.NoBody), http.StatusCreated)
+	doStatus(t, app, httptest.NewRequest("DELETE", "/subordinates/1", http.NoBody), http.StatusNoContent)
+	if total := auditLogTotal(t, app); total != 3 {
+		t.Fatalf("create/delete not recorded: total = %d, want 3", total)
+	}
+}
+
+// auditLogTotal returns the audit log's pagination.total.
+func auditLogTotal(t *testing.T, app *fiber.App) int64 {
+	t.Helper()
+	var got auditListResponse
+	if err := json.Unmarshal(doAuditLog(t, app, ""), &got); err != nil {
+		t.Fatalf("parse auditlog: %v", err)
+	}
+	return got.Pagination.Total
 }
