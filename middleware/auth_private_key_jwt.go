@@ -14,6 +14,12 @@ import (
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
+// maxAssertionLifetime caps a client assertion's lifetime (exp - iat). The
+// assertion's jti is kept for replay detection until exp; the cache JTI
+// backend cannot keep it longer than the cache's max_lifetime, and a long
+// lived assertion would stay usable after its jti is gone.
+const maxAssertionLifetime = 5 * time.Minute
+
 // TAResolver resolves trust anchor entity IDs to oidfed.TrustAnchors at
 // request time. This allows JWKS updates to propagate live without restarting
 // the middleware.
@@ -255,6 +261,12 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 	// Validate exp is not in the past (with small clock skew allowance)
 	if exp.Before(now.Add(-5 * time.Second)) {
 		return "", nil, ErrInvalidGrant("client assertion has expired")
+	}
+
+	// Together with the iat check above, this also keeps exp at most
+	// maxAssertionLifetime (plus the clock skew) ahead.
+	if exp.Sub(iat) > maxAssertionLifetime {
+		return "", nil, ErrInvalidGrant("client assertion lifetime (exp - iat) exceeds 5 minutes")
 	}
 
 	// Get jti from token claims using the proper jwx v4 API

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	oidfed "github.com/go-oidfed/lib"
+	"github.com/go-oidfed/lib/cache"
 	"github.com/go-oidfed/lib/jwx"
 	"github.com/go-oidfed/lib/oidfedconst"
 
@@ -146,4 +147,52 @@ func TestEndpointAuth_AudienceMustBeOnlyThisEntity(t *testing.T) {
 	status, code := env.statusRequest(t, env.assertion(t, c))
 	assert.Equal(t, http.StatusUnauthorized, status, "aud with this entity and another one")
 	assert.Equal(t, "invalid_client", code)
+}
+
+// TestEndpointAuth_AssertionLifetimeIsCapped refuses client assertions that
+// are valid for longer than five minutes.
+func TestEndpointAuth_AssertionLifetimeIsCapped(t *testing.T) {
+	env := newAssertionTestEnv(t, storage.NewJTICacheStorage(), nil)
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		iat, exp time.Time
+		ok       bool
+	}{
+		"60 seconds":               {now, now.Add(time.Minute), true},
+		"5 minutes":                {now, now.Add(5 * time.Minute), true},
+		"an hour":                  {now, now.Add(time.Hour), false},
+		"a year":                   {now, now.AddDate(1, 0, 0), false},
+		"exp - iat over 5 minutes": {now.Add(-10 * time.Minute), now.Add(time.Minute), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := validAssertionClaims(env.entityID)
+			c.iat, c.exp = tc.iat, tc.exp
+			status, code := env.statusRequest(t, env.assertion(t, c))
+			if tc.ok {
+				assert.Equal(t, http.StatusOK, status)
+				return
+			}
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.Equal(t, "invalid_grant", code)
+		})
+	}
+}
+
+// TestEndpointAuth_LongLivedAssertionNotReplayableAfterJTIEviction: with the
+// cache JTI backend, a used jti is kept at most cache.max_lifetime. A client
+// assertion that stays valid for longer than that must not be accepted again
+// once its jti has left the cache.
+func TestEndpointAuth_LongLivedAssertionNotReplayableAfterJTIEviction(t *testing.T) {
+	cache.SetMaxLifetime(200 * time.Millisecond)
+	t.Cleanup(func() { cache.SetMaxLifetime(0) })
+	env := newAssertionTestEnv(t, storage.NewJTICacheStorage(), nil)
+
+	c := validAssertionClaims(env.entityID)
+	c.exp = c.iat.Add(time.Hour)
+	assertion := env.assertion(t, c)
+
+	_, _ = env.statusRequest(t, assertion)
+	time.Sleep(400 * time.Millisecond) // the jti has left the cache
+	status, _ := env.statusRequest(t, assertion)
+	assert.NotEqual(t, http.StatusOK, status, "the replayed assertion was accepted")
 }
