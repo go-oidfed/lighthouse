@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -195,4 +198,80 @@ func TestEndpointAuth_LongLivedAssertionNotReplayableAfterJTIEviction(t *testing
 	time.Sleep(400 * time.Millisecond) // the jti has left the cache
 	status, _ := env.statusRequest(t, assertion)
 	assert.NotEqual(t, http.StatusOK, status, "the replayed assertion was accepted")
+}
+
+// countingJTIStorage counts Exists calls on the wrapped JTI storage.
+type countingJTIStorage struct {
+	model.JTIStorageBackend
+	exists atomic.Int64
+}
+
+func (s *countingJTIStorage) Exists(jti string) (bool, error) {
+	s.exists.Add(1)
+	return s.JTIStorageBackend.Exists(jti)
+}
+
+// TestEndpointAuth_ConcurrentReplayIsRefused sends one client assertion twice
+// at the same time: the second request passes the jti check while the first
+// is still resolving the client's trust chain. Only one of them may succeed.
+func TestEndpointAuth_ConcurrentReplayIsRefused(t *testing.T) {
+	jtis := &countingJTIStorage{JTIStorageBackend: storage.NewJTICacheStorage()}
+	firstFetch := make(chan struct{})
+	var fetchOnce sync.Once
+	env := newAssertionTestEnv(t, jtis, func() {
+		fetchOnce.Do(func() {
+			close(firstFetch)
+			// Hold the first request inside chain resolution until the
+			// second one has checked the jti (or give up after 5 s).
+			deadline := time.Now().Add(5 * time.Second)
+			for jtis.exists.Load() < 2 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+	})
+	assertion := env.assertion(t, validAssertionClaims(env.entityID))
+
+	statuses := make(chan int, 2)
+	go func() {
+		status, _ := env.statusRequest(t, assertion)
+		statuses <- status
+	}()
+	<-firstFetch
+	go func() {
+		status, _ := env.statusRequest(t, assertion)
+		statuses <- status
+	}()
+
+	var ok int
+	for range 2 {
+		if <-statuses == http.StatusOK {
+			ok++
+		}
+	}
+	assert.Equal(t, 1, ok, "requests accepted with the same assertion")
+}
+
+// failingStoreJTIStorage is a JTI storage that cannot record a jti, as the
+// database backend on PostgreSQL cannot for a jti over 255 characters.
+type failingStoreJTIStorage struct {
+	model.JTIStorageBackend
+}
+
+var errJTIStore = errors.New("value too long for type character varying(255)")
+
+func (failingStoreJTIStorage) Store(string, time.Time) error { return errJTIStore }
+func (failingStoreJTIStorage) StoreIfAbsent(string, time.Time) (bool, error) {
+	return false, errJTIStore
+}
+
+// TestEndpointAuth_JTIStoreFailureFailsClosed: if the jti cannot be recorded,
+// the assertion could be replayed, so the request must fail.
+func TestEndpointAuth_JTIStoreFailureFailsClosed(t *testing.T) {
+	env := newAssertionTestEnv(t, failingStoreJTIStorage{storage.NewJTICacheStorage()}, nil)
+	assertion := env.assertion(t, validAssertionClaims(env.entityID))
+	for range 2 {
+		status, code := env.statusRequest(t, assertion)
+		assert.Equal(t, http.StatusInternalServerError, status)
+		assert.Equal(t, "server_error", code)
+	}
 }

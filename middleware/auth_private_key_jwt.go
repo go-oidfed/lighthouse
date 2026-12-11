@@ -275,7 +275,8 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidRequest("missing or invalid 'jti' claim in client assertion")
 	}
 
-	// Check for JTI replay
+	// Check for JTI replay early, before the trust chain resolution. This
+	// is only a shortcut: the JTI is recorded atomically below.
 	jtiExists, err := a.jtiStorage.Exists(jti)
 	if err != nil {
 		return "", nil, ErrServerError("server error during authentication")
@@ -298,10 +299,17 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidClient("invalid client assertion signature")
 	}
 
-	// Store JTI to prevent replay
-	// Use the assertion expiration time
-	if err = a.jtiStorage.Store(jti, exp); err != nil {
+	// Record the JTI to prevent replay; the assertion stays valid until exp.
+	// The check and store are one atomic operation, so of two concurrent
+	// requests with the same assertion only one passes. If the JTI cannot be
+	// recorded the assertion could be replayed, so the request fails.
+	stored, err := a.jtiStorage.StoreIfAbsent(jti, exp)
+	if err != nil {
 		a.logger.Error().Err(err).Str("jti", jti).Msg("failed to store JTI")
+		return "", nil, ErrServerError("server error during authentication")
+	}
+	if !stored {
+		return "", nil, ErrInvalidGrant("client assertion JTI has already been used (replay attack prevented)")
 	}
 
 	return iss, clientEntityStmt, nil
