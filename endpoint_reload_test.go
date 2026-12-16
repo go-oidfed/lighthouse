@@ -2,6 +2,7 @@ package lighthouse
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,7 +107,9 @@ func TestReloadEndpoints_ConcurrentWithRequests(t *testing.T) {
 	_, err := backends.FederationEndpoints.Create(model.AddFederationEndpoint{Type: model.EndpointTypeFetch, Path: &path})
 	require.NoError(t, err)
 	enroll := "/enroll"
-	_, err = backends.FederationEndpoints.Create(model.AddFederationEndpoint{Type: model.EndpointTypeEnroll, Path: &enroll})
+	_, err = backends.FederationEndpoints.Create(model.AddFederationEndpoint{
+		Type: model.EndpointTypeEnroll, Path: &enroll, Config: `{"checker_type":"none"}`,
+	})
 	require.NoError(t, err)
 	require.NoError(t, fed.LoadEndpointsFromDB())
 
@@ -136,5 +139,85 @@ func TestReloadEndpoints_ConcurrentWithRequests(t *testing.T) {
 			}
 		}
 	})
+	wg.Go(func() {
+		for range 20 {
+			_ = fed.enrollCheckerSnapshot()
+		}
+	})
 	wg.Wait()
+}
+
+type failingEndpointStore struct {
+	model.FederationEndpointStore
+	err error
+}
+
+func (s *failingEndpointStore) List() ([]model.FederationEndpoint, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.FederationEndpointStore.List()
+}
+
+func TestReloadEndpoints_EnrollCheckerFollowsEndpoint(t *testing.T) {
+	_, fed, backends := setupReloadTestApp(t)
+	path := "/enroll"
+	_, err := backends.FederationEndpoints.Create(model.AddFederationEndpoint{
+		Type: model.EndpointTypeEnroll, Path: &path, Config: `{"checker_type":"none"}`,
+	})
+	require.NoError(t, err)
+	require.NoError(t, fed.LoadEndpointsFromDB())
+	require.NotNil(t, fed.enrollCheckerSnapshot())
+
+	require.NoError(t, backends.FederationEndpoints.Delete(model.EndpointTypeEnroll))
+	require.NoError(t, fed.ReloadEndpointsFromDB())
+	require.Nil(t, fed.enrollCheckerSnapshot(), "the deleted enroll endpoint's checker is still active")
+}
+
+func TestReloadEndpoints_FailedReloadRollsBackState(t *testing.T) {
+	_, fed, backends := setupReloadTestApp(t)
+	provider := storage.NewTrustMarkConfigProvider(
+		backends.PublishedTrustMarks, "https://lighthouse.example.org", "", nil,
+	)
+	fed.trustMarkConfigProvider = provider
+
+	enrollPath := "/enroll"
+	_, err := backends.FederationEndpoints.Create(model.AddFederationEndpoint{
+		Type: model.EndpointTypeEnroll, Path: &enrollPath, Config: `{"checker_type":"none"}`,
+	})
+	require.NoError(t, err)
+	trustMarkPath := "/trust_mark"
+	_, err = backends.FederationEndpoints.Create(model.AddFederationEndpoint{
+		Type: model.EndpointTypeTrustMark, Path: &trustMarkPath,
+	})
+	require.NoError(t, err)
+	require.NoError(t, fed.LoadEndpointsFromDB())
+
+	oldChecker := fed.enrollCheckerSnapshot()
+	require.NotNil(t, oldChecker)
+	oldTrustMarkEndpoint := provider.TrustMarkEndpoint()
+	require.NotEmpty(t, oldTrustMarkEndpoint)
+
+	oldServiceStopped := false
+	fed.backgroundStops = []func(){func() { oldServiceStopped = true }}
+	realStore := fed.storages.FederationEndpoints
+	fed.storages.FederationEndpoints = &failingEndpointStore{
+		FederationEndpointStore: realStore,
+		err:                     errors.New("list failed"),
+	}
+
+	require.Error(t, fed.ReloadEndpointsFromDB())
+	require.False(t, oldServiceStopped, "a failed reload stopped the old background services")
+	require.Same(t, oldChecker, fed.enrollCheckerSnapshot())
+	require.Equal(t, oldTrustMarkEndpoint, provider.TrustMarkEndpoint())
+	require.NotNil(t, fed.EndpointRegistry().lookup(trustMarkPath))
+	require.Contains(t, publishedMetadata(t, fed, backends), "federation_trust_mark_endpoint")
+
+	fed.storages.FederationEndpoints = realStore
+	require.NoError(t, backends.FederationEndpoints.Delete(model.EndpointTypeEnroll))
+	require.NoError(t, backends.FederationEndpoints.Delete(model.EndpointTypeTrustMark))
+	require.NoError(t, fed.ReloadEndpointsFromDB())
+	require.Nil(t, fed.enrollCheckerSnapshot())
+	require.Empty(t, provider.TrustMarkEndpoint())
+	require.True(t, oldServiceStopped, "old background services must be stopped after a successful reload")
 }

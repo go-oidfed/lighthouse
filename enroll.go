@@ -25,15 +25,13 @@ func (fed *LightHouse) AddEnrollEndpoint(
 	if fed.fedMetadata.Extra == nil {
 		fed.fedMetadata.Extra = make(map[string]any)
 	}
-	if checker != nil {
-		fed.enrollChecker = checker
-	}
 	if endpoint.Path == "" {
 		// No local route (externally hosted endpoint): still publish a
 		// configured URL in the EC.
 		if endpoint.URL != "" {
 			fed.fedMetadata.Extra["federation_enroll_endpoint"] = endpoint.ValidateURL(fed.FederationEntity.EntityID())
 		}
+		fed.setEnrollChecker(checker)
 		return nil
 	}
 	// Build the auth middleware before advertising so an auth misconfiguration
@@ -157,6 +155,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 	} else {
 		fed.registerEndpoint(model.EndpointTypeEnroll, endpoint.Path, fiber.MethodGet, handler, nil)
 	}
+	fed.setEnrollChecker(checker)
 
 	return nil
 }

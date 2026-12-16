@@ -127,8 +127,9 @@ type LightHouse struct {
 	trustAnchorRepo          *TrustAnchorRepo
 	taJWKSRefresher          *oidfed.TAJWKSRefresher
 	subordinateJWKSRefresher *oidfed.SubordinateJWKSRefresher
-	// endpointsMu guards endpointRegistry and fedMetadata, which
-	// ReloadEndpointsFromDB replaces while requests are served.
+	// endpointsMu guards endpointRegistry, fedMetadata, backgroundStops and
+	// proactiveResolver, which ReloadEndpointsFromDB replaces while requests
+	// are served.
 	endpointsMu      sync.RWMutex
 	endpointRegistry *EndpointRegistry
 	backgroundStops  []func()
@@ -139,7 +140,10 @@ type LightHouse struct {
 	jtiCleanupStop    func()
 	// enrollChecker is the entity checker the enroll endpoint is configured
 	// with (nil when none); the admin /enroll-check route reads it lazily.
-	enrollChecker EntityChecker
+	// enrollCheckerMu guards it because AddEnrollEndpoint runs during reloads
+	// while admin requests read it concurrently.
+	enrollCheckerMu sync.RWMutex
+	enrollChecker   EntityChecker
 }
 
 // FiberServerConfig is the fiber.Config that is used to init the http fiber.App
@@ -511,7 +515,7 @@ func initAdminAPI(
 			StatsDetailedRetentionDays:   admin.StatsDetailedRetentionDays,
 			StatsAggregatedRetentionDays: admin.StatsAggregatedRetentionDays,
 			EnrollChecker: func() adminapi.EnrollChecker {
-				return entity.enrollChecker
+				return entity.enrollCheckerSnapshot()
 			},
 		},
 	)
@@ -711,7 +715,9 @@ func (fed *LightHouse) Start() {
 // Stop gracefully shuts down the LightHouse server and its components.
 func (fed *LightHouse) Stop() error {
 	// Stop background services
+	fed.endpointsMu.Lock()
 	fed.stopBackgroundServices()
+	fed.endpointsMu.Unlock()
 
 	// Stop TA JWKS refresher if running
 	if fed.taJWKSRefresher != nil {

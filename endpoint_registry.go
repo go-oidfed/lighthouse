@@ -216,9 +216,6 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 	fed.endpointsMu.Lock()
 	defer fed.endpointsMu.Unlock()
 
-	// Stop existing background services.
-	fed.stopBackgroundServices()
-
 	// Snapshot the old registry's active and legacy entries before
 	// replacing it, so we can compute which old paths need a grace period.
 	var oldActive []*registeredEndpoint
@@ -229,6 +226,20 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		oldLegacy = oldRegistry.legacyEntries()
 	}
 
+	// Keep the old background services running until the rebuilt endpoints
+	// load successfully, so a failed reload does not leave them stopped.
+	oldBackgroundStops := fed.backgroundStops
+	oldProactiveResolver := fed.proactiveResolver
+	fed.backgroundStops = nil
+	fed.proactiveResolver = nil
+	oldEnrollChecker := fed.enrollCheckerSnapshot()
+	fed.setEnrollChecker(nil)
+	var oldTrustMarkEndpoint string
+	if fed.trustMarkConfigProvider != nil {
+		oldTrustMarkEndpoint = fed.trustMarkConfigProvider.TrustMarkEndpoint()
+		fed.trustMarkConfigProvider.SetTrustMarkEndpoint("")
+	}
+
 	// Build a new registry and federation metadata from scratch, so that
 	// endpoints that were deleted or failed to load are no longer
 	// advertised, and auth methods of endpoints whose auth was turned off
@@ -237,11 +248,21 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 	fed.endpointRegistry = NewEndpointRegistry()
 	fed.fedMetadata = oidfed.FederationEntityMetadata{}
 	if err := fed.loadEndpointsFromDB(); err != nil {
-		// On error, restore the old registry and metadata.
+		// On error, stop services started by the failed load and restore the
+		// old registry and all state that was rebuilt.
+		fed.stopBackgroundServices()
 		fed.endpointRegistry = oldRegistry
 		fed.fedMetadata = oldMetadata
+		fed.backgroundStops = oldBackgroundStops
+		fed.proactiveResolver = oldProactiveResolver
+		fed.setEnrollChecker(oldEnrollChecker)
+		if fed.trustMarkConfigProvider != nil {
+			fed.trustMarkConfigProvider.SetTrustMarkEndpoint(oldTrustMarkEndpoint)
+		}
 		return err
 	}
+	// The rebuilt endpoints and their services are live; stop the old ones.
+	stopBackgroundServices(oldBackgroundStops)
 
 	// Compute legacy entries: keep old paths alive for one entity
 	// configuration lifetime when they were renamed, deleted, or disabled.
@@ -311,13 +332,31 @@ func (fed *LightHouse) entityConfigurationLifetime() time.Duration {
 
 // stopBackgroundServices stops all running background service goroutines.
 func (fed *LightHouse) stopBackgroundServices() {
-	for _, stop := range fed.backgroundStops {
-		stop()
-	}
+	stopBackgroundServices(fed.backgroundStops)
 	fed.backgroundStops = nil
 	// Drop the reference to the stopped resolver so the next reload does not
 	// feed a stopped one.
 	fed.proactiveResolver = nil
+}
+
+func stopBackgroundServices(stops []func()) {
+	for _, stop := range stops {
+		stop()
+	}
+}
+
+// enrollCheckerSnapshot returns the configured enroll entity checker.
+func (fed *LightHouse) enrollCheckerSnapshot() EntityChecker {
+	fed.enrollCheckerMu.RLock()
+	defer fed.enrollCheckerMu.RUnlock()
+	return fed.enrollChecker
+}
+
+// setEnrollChecker replaces the configured enroll entity checker.
+func (fed *LightHouse) setEnrollChecker(checker EntityChecker) {
+	fed.enrollCheckerMu.Lock()
+	defer fed.enrollCheckerMu.Unlock()
+	fed.enrollChecker = checker
 }
 
 // newPeriodicEntityCollector builds the background periodic entity collector
