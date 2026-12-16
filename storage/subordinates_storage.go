@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -393,6 +394,112 @@ func (s *SubordinateStorage) Update(entityID string, info model.ExtendedSubordin
 					},
 				).Create(&entityTypes).Error; err != nil {
 					return errors.Wrap(err, "failed to insert subordinate entity types")
+				}
+			}
+			return nil
+		},
+	)
+}
+
+// Enroll creates or updates a subordinate for the enrollment endpoints.
+// Status, JWKS, and entity types are overwritten; all other persisted
+// subordinate fields (description, metadata, metadata policy, constraints,
+// refresh settings, additional claims) are preserved. A soft-deleted
+// subordinate with the same entity ID is reactivated.
+func (s *SubordinateStorage) Enroll(
+	entityID string, status model.Status, jwks model.JWKS, entityTypes []model.SubordinateEntityType,
+) error {
+	return s.db.Transaction(
+		func(tx *gorm.DB) error {
+			var existing model.ExtendedSubordinateInfo
+			result := tx.Unscoped().Where("entity_id = ?", entityID).First(&existing)
+			if result.Error != nil && !errors.Is(result.Error, gorm.ErrRecordNotFound) {
+				return errors.Wrap(result.Error, "failed to look up subordinate")
+			}
+			exists := result.Error == nil
+
+			// Prepare replacement JWKS row. The old JWKS row is deleted after
+			// the subordinate no longer references it.
+			var oldJWKSID *uint
+			if exists {
+				oldJWKSID = existing.JWKSID
+			}
+			var newJWKSID *uint
+			if jwks.Keys.Set != nil && jwks.Keys.Len() > 0 {
+				newJWKS := jwks
+				newJWKS.ID = 0
+				newJWKS.CreatedAt = 0
+				newJWKS.UpdatedAt = 0
+				newJWKS.DeletedAt = gorm.DeletedAt{}
+				if err := tx.Create(&newJWKS).Error; err != nil {
+					return errors.Wrap(err, "failed to create new JWKS")
+				}
+				id := newJWKS.ID
+				newJWKSID = &id
+			}
+
+			var subordinateID uint
+			if exists {
+				subordinateID = existing.ID
+				// Overwrite only status, JWKS reference, and deletion state;
+				// every other field stays as stored.
+				updates := map[string]any{
+					"deleted_at": nil,
+					"status":     status,
+					"jwks_id":    newJWKSID,
+					"updated_at": time.Now().Unix(),
+				}
+				if err := tx.Unscoped().Model(&model.ExtendedSubordinateInfo{}).
+					Where("id = ?", subordinateID).Updates(updates).Error; err != nil {
+					return errors.Wrap(err, "failed to update subordinate for enrollment")
+				}
+			} else {
+				record := model.ExtendedSubordinateInfo{
+					BasicSubordinateInfo: model.BasicSubordinateInfo{
+						EntityID: entityID,
+						Status:   status,
+					},
+					JWKSID: newJWKSID,
+				}
+				if err := tx.Omit(
+					"JWKS", "SubordinateEntityTypes", "SubordinateAdditionalClaims",
+				).Create(&record).Error; err != nil {
+					return errors.Wrap(err, "failed to create subordinate for enrollment")
+				}
+				subordinateID = record.ID
+			}
+
+			if oldJWKSID != nil && (newJWKSID == nil || *newJWKSID != *oldJWKSID) {
+				if err := tx.Unscoped().Delete(&model.JWKS{}, *oldJWKSID).Error; err != nil {
+					return errors.Wrap(err, "failed to delete old JWKS")
+				}
+			}
+
+			// Replace the full entity type set.
+			if err := tx.Where("subordinate_id = ?", subordinateID).
+				Delete(&model.SubordinateEntityType{}).Error; err != nil {
+				return errors.Wrap(err, "failed to delete old entity types")
+			}
+			if len(entityTypes) > 0 {
+				seen := make(map[string]struct{}, len(entityTypes))
+				rows := make([]model.SubordinateEntityType, 0, len(entityTypes))
+				for _, et := range entityTypes {
+					if et.EntityType == "" {
+						continue
+					}
+					if _, dup := seen[et.EntityType]; dup {
+						continue
+					}
+					seen[et.EntityType] = struct{}{}
+					rows = append(rows, model.SubordinateEntityType{
+						SubordinateID: subordinateID,
+						EntityType:    et.EntityType,
+					})
+				}
+				if len(rows) > 0 {
+					if err := tx.Create(&rows).Error; err != nil {
+						return errors.Wrap(err, "failed to insert subordinate entity types")
+					}
 				}
 			}
 			return nil
