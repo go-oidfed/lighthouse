@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../../assets/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -2043,7 +2043,11 @@ authentication replay prevention.</p>
 <p>Specifies the backend used for JWT ID (JTI) replay prevention storage. Valid values:</p>
 <ul>
 <li><code>"cache"</code> — Uses the configured cache backend (Redis or in-memory). JTIs expire
-  automatically based on their TTL. No cleanup required.</li>
+  automatically based on their TTL. No cleanup required. If caching is disabled
+  (<code>cache.disabled: true</code>) or <code>cache.max_lifetime</code> is shorter than the JTI
+  retention period (6 minutes: the 5-minute assertion lifetime plus 1 minute of
+  clock-skew buffer), LightHouse logs a warning at startup and uses a dedicated
+  in-memory cache for JTIs instead of the shared cache.</li>
 <li><code>"db"</code> — Uses the database table <code>jtis_used</code>. Requires periodic cleanup via
   <a href="#jti_cleanup_interval"><code>jti_cleanup_interval</code></a>.</li>
 </ul>

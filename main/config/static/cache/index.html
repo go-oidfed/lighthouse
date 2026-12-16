@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../../assets/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1893,6 +1893,8 @@ Redis instance with other applications.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>This has serious performance implications. Only disable caching for testing / debuging!</p>
+<p>When the cache JTI backend is used (<code>storage.endpoint_auth.jti_backend: cache</code>), JTI replay prevention
+switches to a dedicated in-memory cache so client assertions remain replay-safe.</p>
 </div>
 <details class="file">
 <summary>config.yaml</summary>
@@ -1906,6 +1908,10 @@ Redis instance with other applications.</p>
 <span class="badge badge-cyan" title="Environment Variable"><code>LH_CACHE_MAX_LIFETIME</code></span></p>
 <p>Sets the maximum lifetime for cached entries. When configured, this upper bound controls how long items may remain 
 in the cache before they are considered expired and refreshed. If unset or <code>0</code>, no upper limit is used.</p>
+<p>If the cache JTI backend is used (<code>storage.endpoint_auth.jti_backend: cache</code>) and this value is shorter than
+the JTI retention period (6 minutes: the 5-minute assertion lifetime plus 1 minute of clock-skew buffer),
+LightHouse logs a warning at startup and uses a dedicated in-memory JTI cache with that retention period
+instead of the shared cache.</p>
 <details class="file">
 <summary>config.yaml</summary>
 <div class="highlight"><pre><span></span><code><span class="nt">cache</span><span class="p">:</span>
