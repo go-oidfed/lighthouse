@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -187,5 +188,101 @@ func TestOpenAPIAuthTrustAnchors(t *testing.T) {
 	}
 	if _, ok := paths["/api/v1/admin/trust-anchors/{entityID}"]; ok {
 		t.Errorf("trust-anchors path should not use {entityID}")
+	}
+}
+
+// taRefresherController is a LighthouseController with a running TA JWKS
+// refresher that records the entity IDs removed from the trust anchor
+// repository.
+type taRefresherController struct {
+	mockLighthouseController
+	refresher *oidfed.TAJWKSRefresher
+	removed   *[]string
+}
+
+func (c taRefresherController) TAJWKSRefresher() *oidfed.TAJWKSRefresher { return c.refresher }
+func (c taRefresherController) RemoveTrustAnchor(entityID string) {
+	*c.removed = append(*c.removed, entityID)
+}
+
+// failingDeleteTAStore is a trust anchor store whose Delete fails.
+type failingDeleteTAStore struct {
+	model.TrustAnchorStore
+}
+
+func (failingDeleteTAStore) Delete(string) error { return errors.New("database unavailable") }
+
+func refresherHas(tas oidfed.TrustAnchors, entityID string) bool {
+	for _, ta := range tas {
+		if ta.EntityID == entityID {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTrustAnchorDeleteStopsPollingByEntityID deletes a polled trust anchor
+// by its numeric ID through the admin API: the refresher and the in-memory
+// repository must drop it by its entity ID, and only once the delete
+// succeeded.
+func TestTrustAnchorDeleteStopsPollingByEntityID(t *testing.T) {
+	ta := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "not serving", http.StatusServiceUnavailable)
+			},
+		),
+	)
+	t.Cleanup(ta.Close)
+
+	store := newSubordinateTestStorage(t)
+	taStore := storage.NewTrustAnchorStorage(store.DB())
+	tas := oidfed.TrustAnchors{}
+	refresher, err := oidfed.NewTAJWKSRefresher(&tas, storage.NewDBJWKStorage(taStore))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = refresher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(refresher.Stop)
+	var removed []string
+	ctrl := taRefresherController{refresher: refresher, removed: &removed}
+
+	created, err := taStore.Create(model.AddTrustAnchor{EntityID: ta.URL, EnableJWKSUpdate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The initial poll fails (the server answers 503); the trust anchor is
+	// registered anyway.
+	_ = refresher.Add(&oidfed.TrustAnchor{EntityID: ta.URL, EnableJWKSUpdate: true})
+	if !refresherHas(tas, ta.URL) {
+		t.Fatal("trust anchor not registered in the refresher")
+	}
+
+	id := fmt.Sprint(created.ID)
+
+	// A failed delete keeps the trust anchor polled and in the repository.
+	failing := fiber.New()
+	registerTrustAnchors(failing.Group("/api/v1/admin"), failingDeleteTAStore{taStore}, ctrl)
+	resp, body := doRequest(t, failing, httptest.NewRequest("DELETE", "/api/v1/admin/trust-anchors/"+id, http.NoBody))
+	requireStatus(t, resp, body, http.StatusInternalServerError)
+	if !refresherHas(tas, ta.URL) {
+		t.Error("a failed delete stopped polling the trust anchor")
+	}
+	if len(removed) != 0 {
+		t.Errorf("a failed delete removed %v from the repository", removed)
+	}
+
+	// Deleting by numeric ID drops it by its entity ID.
+	app := fiber.New()
+	registerTrustAnchors(app.Group("/api/v1/admin"), taStore, ctrl)
+	resp, body = doRequest(t, app, httptest.NewRequest("DELETE", "/api/v1/admin/trust-anchors/"+id, http.NoBody))
+	requireStatus(t, resp, body, http.StatusNoContent)
+	if refresherHas(tas, ta.URL) {
+		t.Error("deleting by numeric ID left the trust anchor polled")
+	}
+	if len(removed) != 1 || removed[0] != ta.URL {
+		t.Errorf("removed from the repository: %v, want [%s]", removed, ta.URL)
 	}
 }
