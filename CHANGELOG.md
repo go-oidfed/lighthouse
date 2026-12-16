@@ -27,6 +27,40 @@
     subject of the affected trust mark type, including on a trust mark type
     rename (both the old and new type).
   - Failed writes invalidate nothing.
+- **Trust anchor JWKS replacement and deletion no longer fail with foreign-key
+  errors.** Replacing or deleting a trust anchor's JWKS deleted the old JWKS row
+  while `trust_anchors.jwks_id` still referenced it, which the foreign-key
+  constraint rejected. The trust anchor is now relinked or unlinked before the
+  old JWKS row is deleted. `TrustAnchorStorage.Update` and the reactivation
+  branch of `Create` also save the trust anchor and replace its JWKS in one
+  transaction, so a failed replacement no longer leaves a partially updated row.
+- **Deleting a trust anchor now removes it from runtime state by entity ID.**
+  The Admin API delete handler passed the numeric path ID to the JWKS refresher
+  and in-memory trust anchor repository, which are keyed by entity ID, so both
+  removals were no-ops. The handler now resolves the row first and removes the
+  trust anchor by its entity ID after a successful delete.
+- **Authenticated POST requests to the subordinate listing endpoint now honor
+  their parameters.** With client authentication enabled the endpoint is
+  registered for POST and clients send `entity_type`, `trust_marked`,
+  `trust_mark_type`, and `intermediate` in the form body next to
+  `client_assertion`. The request fields now have form tags and the
+  `intermediate` check uses the parsed request value, so filters are applied
+  instead of returning the full subordinate list.
+- **Admin API path parameters are now percent-decoded.** Fiber keeps escapes of
+  characters that are not unreserved, so `c.Params` returned values such as
+  `https:%2F%2Fexample.org` or `display%20name`. All Admin API handlers now read
+  path parameters through `pathParam`, so metadata claim names, entity IDs, and
+  trust mark types are stored and looked up under their decoded values. A
+  malformed escape is passed through unchanged.
+- **Enrollment no longer overwrites operator-managed subordinate fields or
+  conflicts on existing inactive or soft-deleted subordinates.** Both enrollment
+  endpoints now use a transactional `SubordinateStorage.Enroll` operation that
+  preserves `description`, metadata, metadata policy, constraints,
+  `enable_jwks_update`, `jwks_poll_interval`, and additional claims, while
+  overwriting only status, JWKS, and the entity type set. Soft-deleted
+  subordinates are reactivated instead of conflicting, and the enroll endpoint
+  returns a statement built from the persisted row. Blocked subordinates still
+  receive `403`; active and pending behavior is unchanged.
 
 ### Internal
 
@@ -41,6 +75,12 @@
   `AddTrustMarkEndpointWithConfig`: the wrapper attaches no eligibility or
   issued-trust-mark caches and does not share the DB-loaded endpoints' cache
   pair. Existing callers keep working.
+- Dependency bumps:
+  - `github.com/go-oidfed/lib` 0.14.0 -> 0.15.0
+  - `github.com/gofiber/fiber/v3` 3.6.1 -> 3.7.0
+  - `github.com/lestrrat-go/jwx/v4` 4.6.0 -> 4.7.0
+  - `github.com/redis/go-redis/v9` 9.23.0 -> 9.24.1
+  - `golang.org/x/crypto` 0.58.0 -> 0.61.0
 
 ## LightHouse 0.24.0
 
