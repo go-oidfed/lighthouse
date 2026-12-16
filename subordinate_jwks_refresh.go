@@ -52,6 +52,7 @@ func recordSubordinateAuditSystemEvent(
 			Type:           eventType,
 			ResourceType:   "subordinate",
 			ResourceID:     resourceID,
+			EntityID:       entityID,
 			Actor:          entityID,
 			AuthMethod:     model.AuthMethodSystem,
 			Message:        message,

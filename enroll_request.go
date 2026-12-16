@@ -109,6 +109,7 @@ func (fed *LightHouse) AddEnrollRequestEndpoint(
 			ctx.Status(fiber.StatusInternalServerError)
 			return ctx.JSON(oidfed.ErrorServerError(err.Error()))
 		}
+		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeJoinRequested, req.EntityTypes, "requested to join")
 		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
 		ctx.Status(fiber.StatusAccepted)
 		return nil

@@ -16,6 +16,9 @@ const (
 	EventTypeUpdated = "updated"
 	// EventTypeDeleted is recorded for a successful DELETE.
 	EventTypeDeleted = "deleted"
+	// EventTypeJoinRequested is recorded when an entity requests enrollment
+	// (join request) at the federation_enroll_request_endpoint.
+	EventTypeJoinRequested = "join_requested"
 
 	// EventTypeJWKSRefreshed is recorded by the periodic JWKS refresher after
 	// it detects a change in a subordinate's Entity Configuration.
@@ -48,6 +51,13 @@ const (
 	// AuthMethodSystem is used for events written outside a request (e.g. the
 	// JWKS refresher), with the acting entity as the actor.
 	AuthMethodSystem = "system"
+
+	// AuditLogDefaultLimit is the number of audit log entries returned when the
+	// request does not specify a positive limit.
+	AuditLogDefaultLimit = 50
+	// AuditLogMaxLimit is the maximum number of audit log entries a single
+	// request may return.
+	AuditLogMaxLimit = 10000
 )
 
 // LogOutcome derives the audit outcome from an HTTP status code.
@@ -56,6 +66,27 @@ func LogOutcome(status int) string {
 		return OutcomeError
 	}
 	return OutcomeSuccess
+}
+
+// EntityIDFromAuditSnapshots extracts the entity_id from the before/after JSON
+// snapshots of an audit entry. The after snapshot is preferred; the before
+// snapshot is checked next. Empty, invalid or non-object JSON yields "".
+func EntityIDFromAuditSnapshots(before, after []byte) string {
+	for _, raw := range [][]byte{after, before} {
+		if len(raw) == 0 {
+			continue
+		}
+		var snapshot struct {
+			EntityID string `json:"entity_id"`
+		}
+		if err := json.Unmarshal(raw, &snapshot); err != nil {
+			continue
+		}
+		if snapshot.EntityID != "" {
+			return snapshot.EntityID
+		}
+	}
+	return ""
 }
 
 // AdminEvent is a single entry in the admin audit log. It records every admin
@@ -68,6 +99,7 @@ type AdminEvent struct {
 	Type         string          `gorm:"size:255;index" json:"type"`
 	ResourceType string          `gorm:"size:255;index:idx_audit_resource,priority:1" json:"resource_type"`
 	ResourceID   string          `gorm:"size:255;index:idx_audit_resource,priority:2" json:"resource_id,omitempty"`
+	EntityID     string          `gorm:"size:255;index" json:"entity_id,omitempty"`
 	Actor        string          `gorm:"size:255;index" json:"actor,omitempty"`
 	AuthMethod   string          `gorm:"size:32" json:"auth_method"`
 	Principal    string          `gorm:"size:255;index" json:"principal,omitempty"`
@@ -91,8 +123,11 @@ type AuditLogQueryOpts struct {
 	Since *int64
 	// Until filters entries with timestamp <= this value (unix seconds).
 	Until *int64
-	// Type filters by event type (e.g. "created", "subordinate_status_replaced").
-	Type *string
+	// Types filters entries whose type is any of these types
+	// (e.g. "created", "subordinate_status_replaced").
+	Types []string
+	// EntityID filters by the entity the entry is about.
+	EntityID *string
 	// ResourceType filters by resource type (e.g. "subordinate", "trust_anchor").
 	ResourceType *string
 	// ResourceID filters by resource id.
@@ -107,7 +142,7 @@ type AuditLogQueryOpts struct {
 	// set. Nil means unrestricted (full admin/legacy); non-empty means only
 	// entries in the set are visible.
 	Groups []string
-	// Limit is the maximum number of entries to return (default 50, max 100).
+	// Limit is the maximum number of entries to return (default 50, max 10,000).
 	Limit int
 	// Offset is the number of entries to skip for pagination.
 	Offset int

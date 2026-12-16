@@ -287,7 +287,7 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 	}
 	for name, wantProps := range map[string][]string{
 		"AuditLog":      {"events", "pagination"},
-		"AuditLogEntry": {"id", "timestamp", "type", "resource_type", "resource_id", "auth_method", "outcome", "actor", "message", "http_method", "http_path", "data_before", "data_after"},
+		"AuditLogEntry": {"id", "timestamp", "type", "resource_type", "resource_id", "entity_id", "auth_method", "outcome", "actor", "message", "http_method", "http_path", "data_before", "data_after"},
 	} {
 		s, _ := schemas[name].(map[string]any)
 		if s == nil {
@@ -299,6 +299,39 @@ func TestOpenAPIV2RenamedPaths(t *testing.T) {
 			if props[prop] == nil {
 				t.Errorf("AuditLog schema %s missing property %s", name, prop)
 			}
+		}
+	}
+
+	// The auditlog query contract: repeatable type (array + explode), an
+	// entity_id filter, and the 10,000 limit cap.
+	params, _ := auditOp["parameters"].([]any)
+	paramByName := make(map[string]map[string]any, len(params))
+	for _, raw := range params {
+		p, _ := raw.(map[string]any)
+		if name, _ := p["name"].(string); name != "" {
+			paramByName[name] = p
+		}
+	}
+	if p := paramByName["type"]; p == nil {
+		t.Error("GET /auditlog missing type query parameter")
+	} else {
+		schema, _ := p["schema"].(map[string]any)
+		if got, _ := schema["type"].(string); got != "array" {
+			t.Errorf("auditlog type query schema type = %q, want array", got)
+		}
+		if explode, _ := p["explode"].(bool); !explode {
+			t.Errorf("auditlog type query explode = %v, want true", p["explode"])
+		}
+	}
+	if p := paramByName["entity_id"]; p == nil {
+		t.Error("GET /auditlog missing entity_id query parameter")
+	}
+	if p := paramByName["limit"]; p == nil {
+		t.Error("GET /auditlog missing limit query parameter")
+	} else {
+		schema, _ := p["schema"].(map[string]any)
+		if got, ok := schema["maximum"].(int); !ok || got != 10000 {
+			t.Errorf("auditlog limit schema maximum = %v, want 10000", schema["maximum"])
 		}
 	}
 }

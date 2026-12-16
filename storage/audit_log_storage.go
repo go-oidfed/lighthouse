@@ -30,10 +30,10 @@ func (s *AuditLogStorage) Add(event model.AdminEvent) error {
 func (s *AuditLogStorage) List(opts model.AuditLogQueryOpts) ([]model.AdminEvent, int64, error) {
 	limit := opts.Limit
 	if limit <= 0 {
-		limit = 50
+		limit = model.AuditLogDefaultLimit
 	}
-	if limit > 100 {
-		limit = 100
+	if limit > model.AuditLogMaxLimit {
+		limit = model.AuditLogMaxLimit
 	}
 	offset := max(opts.Offset, 0)
 
@@ -45,14 +45,17 @@ func (s *AuditLogStorage) List(opts model.AuditLogQueryOpts) ([]model.AdminEvent
 	if opts.Until != nil {
 		query = query.Where("timestamp <= ?", *opts.Until)
 	}
-	if opts.Type != nil && *opts.Type != "" {
-		query = query.Where("type = ?", *opts.Type)
+	if len(opts.Types) > 0 {
+		query = query.Where("type IN ?", opts.Types)
 	}
 	if opts.ResourceType != nil && *opts.ResourceType != "" {
 		query = query.Where("resource_type = ?", *opts.ResourceType)
 	}
 	if opts.ResourceID != nil && *opts.ResourceID != "" {
 		query = query.Where("resource_id = ?", *opts.ResourceID)
+	}
+	if opts.EntityID != nil && *opts.EntityID != "" {
+		query = query.Where("entity_id = ?", *opts.EntityID)
 	}
 	if opts.Actor != nil && *opts.Actor != "" {
 		query = query.Where("actor = ?", *opts.Actor)

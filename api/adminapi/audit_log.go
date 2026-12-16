@@ -71,27 +71,35 @@ func (h *auditLogHandlers) get(c fiber.Ctx) error {
 // if an error response was written.
 func parseAuditLogQueryOpts(c fiber.Ctx) (model.AuditLogQueryOpts, bool) {
 	var q struct {
-		Limit        int     `query:"limit"`
-		Offset       int     `query:"offset"`
-		Since        *int64  `query:"since"`
-		Until        *int64  `query:"until"`
-		Type         *string `query:"type"`
-		ResourceType *string `query:"resource_type"`
-		ResourceID   *string `query:"resource_id"`
-		Actor        *string `query:"actor"`
-		AuthMethod   *string `query:"auth_method"`
-		Outcome      *string `query:"outcome"`
+		Limit        int      `query:"limit"`
+		Offset       int      `query:"offset"`
+		Since        *int64   `query:"since"`
+		Until        *int64   `query:"until"`
+		Type         []string `query:"type"`
+		EntityID     *string  `query:"entity_id"`
+		ResourceType *string  `query:"resource_type"`
+		ResourceID   *string  `query:"resource_id"`
+		Actor        *string  `query:"actor"`
+		AuthMethod   *string  `query:"auth_method"`
+		Outcome      *string  `query:"outcome"`
 	}
 	if err := c.Bind().WithoutAutoHandling().Query(&q); err != nil {
 		_ = writeBadRequest(c, "invalid query parameter")
 		return model.AuditLogQueryOpts{}, false
+	}
+	var types []string
+	for _, t := range q.Type {
+		if t != "" {
+			types = append(types, t)
+		}
 	}
 	return model.AuditLogQueryOpts{
 		Limit:        q.Limit,
 		Offset:       q.Offset,
 		Since:        q.Since,
 		Until:        q.Until,
-		Type:         q.Type,
+		Types:        types,
+		EntityID:     q.EntityID,
 		ResourceType: q.ResourceType,
 		ResourceID:   q.ResourceID,
 		Actor:        q.Actor,
@@ -100,13 +108,13 @@ func parseAuditLogQueryOpts(c fiber.Ctx) (model.AuditLogQueryOpts, bool) {
 	}, true
 }
 
-// normalizeAuditLimit clamps the limit to [1,100] with a default of 50.
+// normalizeAuditLimit clamps the limit to [1,10000] with a default of 50.
 func normalizeAuditLimit(limit int) int {
 	if limit <= 0 {
-		return 50
+		return model.AuditLogDefaultLimit
 	}
-	if limit > 100 {
-		return 100
+	if limit > model.AuditLogMaxLimit {
+		return model.AuditLogMaxLimit
 	}
 	return limit
 }

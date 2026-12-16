@@ -135,6 +135,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 			ctx.Status(fiber.StatusInternalServerError)
 			return ctx.JSON(oidfed.ErrorServerError(err.Error()))
 		}
+		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeCreated, req.EntityTypes, "enrolled")
 		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
 		// This is not necessarily needed, but we return a fetch response
 		payload := fed.CreateSubordinateStatement(&info)

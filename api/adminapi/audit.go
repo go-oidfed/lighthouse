@@ -91,6 +91,7 @@ func auditMiddleware(store model.AdminEventStore) fiber.Handler {
 			Type:           eventType,
 			ResourceType:   resourceType,
 			ResourceID:     resourceID,
+			EntityID:       model.EntityIDFromAuditSnapshots(dataBefore, dataAfter),
 			Actor:          actor,
 			AuthMethod:     authMethod,
 			Principal:      principal,

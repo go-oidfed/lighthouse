@@ -58,10 +58,27 @@ func TestMigrateSubordinateEvents(t *testing.T) {
 	store := newMigrateEventsStorage(t)
 	evStore := store.SubordinateEventsStorage()
 
+	subs := store.SubordinateStorage()
+	if err := subs.Add(model.ExtendedSubordinateInfo{
+		BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://sub-1.example", Status: model.StatusActive},
+	}); err != nil {
+		t.Fatalf("seed subordinate 1: %v", err)
+	}
+	if err := subs.Add(model.ExtendedSubordinateInfo{
+		BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://sub-2.example", Status: model.StatusActive},
+	}); err != nil {
+		t.Fatalf("seed subordinate 2: %v", err)
+	}
+	// Soft-deleted subordinates keep their row, so removed entities still
+	// resolve to their entity id.
+	if err := subs.Delete("https://sub-2.example"); err != nil {
+		t.Fatalf("soft-delete subordinate 2: %v", err)
+	}
+
 	events := []model.SubordinateEvent{
 		{SubordinateID: 1, Timestamp: 1000, Type: model.EventTypeCreated, Actor: new("admin")},
 		{SubordinateID: 2, Timestamp: 2000, Type: model.EventTypeStatusUpdated},
-		{SubordinateID: 3, Timestamp: 3000, Type: model.SubordinateEventTypeJWKSRefreshed},
+		{SubordinateID: 99, Timestamp: 3000, Type: model.SubordinateEventTypeJWKSRefreshed},
 		{SubordinateID: 1, Timestamp: 4000, Type: model.EventTypeClaimDeleted, Message: new("claim ID: 7")},
 	}
 	for _, e := range events {
@@ -98,6 +115,9 @@ func TestMigrateSubordinateEvents(t *testing.T) {
 	if created.ResourceType != "subordinate" || created.ResourceID != "1" || created.Actor != "admin" {
 		t.Errorf("created entry wrong: %+v", created)
 	}
+	if created.EntityID != "https://sub-1.example" {
+		t.Errorf("created entity_id = %q, want https://sub-1.example", created.EntityID)
+	}
 	if created.AuthMethod != model.AuthMethodBasic {
 		t.Errorf("created auth_method = %q, want basic", created.AuthMethod)
 	}
@@ -105,14 +125,14 @@ func TestMigrateSubordinateEvents(t *testing.T) {
 		t.Errorf("created outcome = %q, want success", created.Outcome)
 	}
 
-	if e := byType["subordinate_status_replaced"]; e.ResourceID != "2" {
-		t.Errorf("status entry wrong: %+v", e)
+	if e := byType["subordinate_status_replaced"]; e.ResourceID != "2" || e.EntityID != "https://sub-2.example" {
+		t.Errorf("status entry wrong (want resource_id 2 and soft-deleted entity id): %+v", e)
 	}
-	if e := byType["subordinate_jwks_refreshed"]; e.AuthMethod != model.AuthMethodSystem {
-		t.Errorf("jwks_refreshed auth_method = %q, want system", e.AuthMethod)
+	if e := byType["subordinate_jwks_refreshed"]; e.AuthMethod != model.AuthMethodSystem || e.EntityID != "" {
+		t.Errorf("jwks_refreshed entry wrong (want system auth, unknown id omitted entity_id): %+v", e)
 	}
-	if e := byType["subordinate_additional_claims_deleted"]; e.Message != "claim ID: 7" {
-		t.Errorf("claim entry message wrong: %+v", e)
+	if e := byType["subordinate_additional_claims_deleted"]; e.Message != "claim ID: 7" || e.EntityID != "https://sub-1.example" {
+		t.Errorf("claim entry wrong: %+v", e)
 	}
 
 	// Source rows deleted -> a re-run migrates nothing.

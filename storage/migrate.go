@@ -16,6 +16,48 @@ import (
 // constraints, so the stale FK must be removed explicitly.
 const issuedTrustMarkInstanceSubjectFK = "fk_issued_trust_mark_instances_trust_mark_subject"
 
+// auditLogEntityBackfillBatchSize is the number of admin_events rows the
+// entity_id backfill reads per keyset page.
+const auditLogEntityBackfillBatchSize = 500
+
+// migrateAuditLogEntityIDs backfills admin_events.entity_id for rows written
+// before the column existed (or by writers that did not set it). It derives
+// the entity id from the stored data_before/data_after snapshots (after
+// preferred), keyset-paginating rows in id order. Rows without snapshots and
+// rows whose snapshots carry no entity_id are left untouched. Idempotent: a
+// row with a non-empty entity_id is never read again.
+func migrateAuditLogEntityIDs(db *gorm.DB) error {
+	var lastID uint
+	for {
+		var rows []model.AdminEvent
+		if err := db.Model(&model.AdminEvent{}).
+			Select("id", "data_before", "data_after").
+			Where("(entity_id = '' OR entity_id IS NULL)").
+			Where("id > ?", lastID).
+			Where("data_before IS NOT NULL OR data_after IS NOT NULL").
+			Order("id ASC").
+			Limit(auditLogEntityBackfillBatchSize).
+			Find(&rows).Error; err != nil {
+			return errors.Wrap(err, "migration: backfill admin_events entity_id failed")
+		}
+		for i := range rows {
+			row := rows[i]
+			entityID := model.EntityIDFromAuditSnapshots(row.DataBefore, row.DataAfter)
+			if entityID != "" {
+				if err := db.Model(&model.AdminEvent{}).
+					Where("id = ?", row.ID).
+					Update("entity_id", entityID).Error; err != nil {
+					return errors.Wrap(err, "migration: backfill admin_events entity_id failed")
+				}
+			}
+			lastID = row.ID
+		}
+		if len(rows) < auditLogEntityBackfillBatchSize {
+			return nil
+		}
+	}
+}
+
 // migrateIssuedTrustMarkInstanceSubject drops the stale foreign key constraint
 // on issued_trust_mark_instances.trust_mark_subject_id if it exists. It is
 // idempotent and safe to run on every boot regardless of the database driver.

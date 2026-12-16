@@ -211,6 +211,19 @@ func TestAuditLogCaptureAndQuery(t *testing.T) {
 		t.Errorf("type=created filter wrong: %+v", got)
 	}
 
+	// Repeated type matches entries of any given type, newest first.
+	body = doAuditLog(t, app, "?type=created&type=subordinate_status_replaced")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse repeated type filter: %v", err)
+	}
+	if got.Pagination.Total != 2 || len(got.Events) != 2 {
+		t.Fatalf("repeated type total=%d events=%d, want 2/2 (%s)", got.Pagination.Total, len(got.Events), body)
+	}
+	if got.Events[0].Type != "subordinate_status_replaced" || got.Events[1].Type != "created" {
+		t.Errorf("repeated type entries not newest-first: %q then %q", got.Events[0].Type, got.Events[1].Type)
+	}
+
 	// Timestamp bounds (int64 pointers): a since/until range covering no entry
 	// yields an empty result; the filtered total still matches.
 	body = doAuditLog(t, app, "?since=99999999999")
@@ -330,6 +343,9 @@ func TestAuditLogDataCapture(t *testing.T) {
 	if e.ResourceID != fmt.Sprintf("%d", saved.ID) {
 		t.Errorf("resource_id = %q, want %d", e.ResourceID, saved.ID)
 	}
+	if e.EntityID != "https://audit-data.example.org" {
+		t.Errorf("entity_id = %q, want https://audit-data.example.org", e.EntityID)
+	}
 	if len(e.DataBefore) == 0 {
 		t.Error("data_before must be captured")
 	}
@@ -342,6 +358,77 @@ func TestAuditLogDataCapture(t *testing.T) {
 	}
 	if len(e.DataAfter) == 0 {
 		t.Error("data_after must be captured")
+	}
+
+	// entity_id filter matches the snapshot-derived entity.
+	body = doAuditLog(t, app, "?entity_id=https://audit-data.example.org")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse entity filter: %v", err)
+	}
+	if got.Pagination.Total != 1 || len(got.Events) != 1 || got.Events[0].EntityID != "https://audit-data.example.org" {
+		t.Errorf("entity_id filter wrong: %+v", got)
+	}
+	// A non-matching entity returns nothing.
+	body = doAuditLog(t, app, "?entity_id=https://other.example.org")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse non-matching entity filter: %v", err)
+	}
+	if got.Pagination.Total != 0 || len(got.Events) != 0 {
+		t.Errorf("non-matching entity filter total=%d events=%d, want 0/0", got.Pagination.Total, len(got.Events))
+	}
+}
+
+// TestAuditLogLimitCap verifies the audit log limit default (50) and the
+// 10,000 cap on both the returned entries and the echoed pagination limit.
+func TestAuditLogLimitCap(t *testing.T) {
+	t.Parallel()
+	app, backends := auditE2EApp(t)
+	const seeded = 105
+	for i := range seeded {
+		if err := backends.AuditLog.Add(model.AdminEvent{
+			Timestamp:    int64(1000 + i),
+			Type:         model.EventTypeCreated,
+			ResourceType: "subordinate",
+			AuthMethod:   model.AuthMethodNone,
+			Outcome:      model.OutcomeSuccess,
+		}); err != nil {
+			t.Fatalf("seed audit event %d: %v", i, err)
+		}
+	}
+
+	body := doAuditLog(t, app, "?limit=105")
+	var got auditListResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse limit=105: %v", err)
+	}
+	if got.Pagination.Limit != 105 || len(got.Events) != 105 {
+		t.Errorf("limit=105 pagination.limit=%d events=%d, want 105/105", got.Pagination.Limit, len(got.Events))
+	}
+
+	body = doAuditLog(t, app, "?limit=100000")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse limit=100000: %v", err)
+	}
+	if got.Pagination.Limit != model.AuditLogMaxLimit {
+		t.Errorf("limit=100000 pagination.limit=%d, want %d", got.Pagination.Limit, model.AuditLogMaxLimit)
+	}
+	if len(got.Events) != seeded {
+		t.Errorf("limit=100000 events=%d, want %d", len(got.Events), seeded)
+	}
+
+	body = doAuditLog(t, app, "?limit=0")
+	got = auditListResponse{}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse limit=0: %v", err)
+	}
+	if got.Pagination.Limit != model.AuditLogDefaultLimit || len(got.Events) != model.AuditLogDefaultLimit {
+		t.Errorf(
+			"limit=0 pagination.limit=%d events=%d, want %d/%d",
+			got.Pagination.Limit, len(got.Events), model.AuditLogDefaultLimit, model.AuditLogDefaultLimit,
+		)
 	}
 }
 
@@ -400,6 +487,9 @@ func TestAuditLogHandlerProvidedData(t *testing.T) {
 	}
 	if after["enabled"] != true {
 		t.Errorf("data_after.enabled = %v", after["enabled"])
+	}
+	if e.EntityID != "https://ta.example.org" {
+		t.Errorf("trust anchor entity_id = %q, want https://ta.example.org", e.EntityID)
 	}
 
 	// The subordinate PATCH entry must carry the handler's snapshot, not the

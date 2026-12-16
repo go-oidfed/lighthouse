@@ -126,6 +126,7 @@ func TestSubordinateJWKSRefreshStorage_Adapter(t *testing.T) {
 	require.NotEmpty(t, events)
 	assert.Equal(t, model.EventTypeJWKSRefreshed, events[0].Type)
 	assert.Equal(t, model.AuthMethodSystem, events[0].AuthMethod)
+	assert.Equal(t, "https://sub-adapter.example", events[0].EntityID)
 }
 
 // TestJwksUpdate_SignedJWKSetVerification tests approach C's core security

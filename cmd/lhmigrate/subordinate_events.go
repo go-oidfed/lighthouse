@@ -87,6 +87,32 @@ func migrateSubordinateEvents(db *gorm.DB, keepSource bool) (int, error) {
 		return 0, nil
 	}
 
+	subordinateIDs := make([]uint, 0, len(events))
+	seen := make(map[uint]struct{}, len(events))
+	for i := range events {
+		id := events[i].SubordinateID
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			subordinateIDs = append(subordinateIDs, id)
+		}
+	}
+	type subordinateRef struct {
+		ID       uint
+		EntityID string
+	}
+	var refs []subordinateRef
+	if err := db.Unscoped().
+		Table("subordinates").
+		Select("id", "entity_id").
+		Where("id IN ?", subordinateIDs).
+		Find(&refs).Error; err != nil {
+		return 0, err
+	}
+	entityBySubordinateID := make(map[uint]string, len(refs))
+	for i := range refs {
+		entityBySubordinateID[refs[i].ID] = refs[i].EntityID
+	}
+
 	converted := make([]model.AdminEvent, 0, len(events))
 	for i := range events {
 		e := events[i]
@@ -95,6 +121,7 @@ func migrateSubordinateEvents(db *gorm.DB, keepSource bool) (int, error) {
 			Type:         auditTypeForSubordinateEvent(e.Type),
 			ResourceType: "subordinate",
 			ResourceID:   strconv.FormatUint(uint64(e.SubordinateID), 10),
+			EntityID:     entityBySubordinateID[e.SubordinateID],
 			AuthMethod:   authMethodForSubordinateEvent(e.Type, e.Actor),
 			Outcome:      model.OutcomeSuccess,
 		}

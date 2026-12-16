@@ -581,7 +581,17 @@ paths:
           in: query
           description: >-
             Filter by event type (e.g. created, replaced, updated, deleted,
-            subordinate_status_replaced, trust_mark_granted).
+            subordinate_status_replaced, trust_mark_granted). May be repeated
+            to match entries of any given type.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - name: entity_id
+          in: query
+          description: Only entries about this entity.
           schema:
             type: string
         - name: resource_type
@@ -620,10 +630,11 @@ paths:
               - error
         - name: limit
           in: query
-          description: Maximum number of entries to return (default 50).
+          description: Maximum number of entries to return (default 50, max 10000).
           schema:
             type: integer
             minimum: 1
+            maximum: 10000
             default: 50
         - name: offset
           in: query
@@ -5430,6 +5441,9 @@ components:
         resource_id:
           type: string
           description: Identifier of the resource that was changed (internal id, kid, entity type, ...).
+        entity_id:
+          type: string
+          description: Entity the entry is about; omitted when unknown.
         actor:
           type: [string, "null"]
           description: Actor who performed the change. For system events this is the relevant entity id.
