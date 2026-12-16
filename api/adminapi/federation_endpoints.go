@@ -26,7 +26,7 @@ func (h *federationEndpointsHandlers) list(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) getByType(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -74,7 +74,7 @@ func (h *federationEndpointsHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -115,7 +115,7 @@ func (h *federationEndpointsHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *federationEndpointsHandlers) delete(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -146,7 +146,7 @@ type patchFederationEndpointBody struct {
 // merge, leaves are replaced, null removes a key); a null path/url clears it;
 // a null auth_trust_anchors clears the list.
 func (h *federationEndpointsHandlers) patch(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}
@@ -223,7 +223,7 @@ func mergeEndpointPatch(existing *model.FederationEndpoint, pb patchFederationEn
 }
 
 func (h *federationEndpointsHandlers) setAuthTrustAnchors(c fiber.Ctx) error {
-	t := model.FederationEndpointType(c.Params("type"))
+	t := model.FederationEndpointType(pathParam(c, "type"))
 	if !model.IsValidFederationEndpointType(t) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid endpoint type"))
 	}

@@ -27,6 +27,11 @@ type LegacySubordinateStorageQueryFilter func(info ExtendedSubordinateInfo, valu
 type SubordinateStorageBackend interface {
 	Add(info ExtendedSubordinateInfo) error
 	Update(entityID string, info ExtendedSubordinateInfo) error
+	// Enroll creates or updates a subordinate for the enrollment endpoints.
+	// Status, JWKS, and entity types are overwritten; all other persisted
+	// subordinate fields are preserved. A soft-deleted subordinate with the
+	// same entity ID is reactivated.
+	Enroll(entityID string, status Status, jwks JWKS, entityTypes []SubordinateEntityType) error
 	Delete(entityID string) error
 	DeleteByDBID(id string) error
 	UpdateStatus(entityID string, status Status) error

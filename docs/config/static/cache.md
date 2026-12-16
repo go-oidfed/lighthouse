@@ -87,6 +87,9 @@ Disables caching entirely when set to `true`. Lighthouse uses a no-op cache and 
 
     This has serious performance implications. Only disable caching for testing / debuging!
 
+    When the cache JTI backend is used (`storage.endpoint_auth.jti_backend: cache`), JTI replay prevention
+    switches to a dedicated in-memory cache so client assertions remain replay-safe.
+
 ??? file "config.yaml"
 
     ```yaml
@@ -101,6 +104,11 @@ Disables caching entirely when set to `true`. Lighthouse uses a no-op cache and 
 
 Sets the maximum lifetime for cached entries. When configured, this upper bound controls how long items may remain 
 in the cache before they are considered expired and refreshed. If unset or `0`, no upper limit is used.
+
+If the cache JTI backend is used (`storage.endpoint_auth.jti_backend: cache`) and this value is shorter than
+the JTI retention period (6 minutes: the 5-minute assertion lifetime plus 1 minute of clock-skew buffer),
+LightHouse logs a warning at startup and uses a dedicated in-memory JTI cache with that retention period
+instead of the shared cache.
 
 ??? file "config.yaml"
 

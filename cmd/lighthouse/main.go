@@ -33,7 +33,7 @@ func main() {
 		log.Fatal().Err(err).Msg("failed to initialize cache")
 	}
 
-	backs, err := initStorage(&c.Storage, c.API.Admin.Argon2idParams)
+	backs, err := initStorage(&c.Storage, &c.Caching, c.API.Admin.Argon2idParams)
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to initialize storage")
 	}
@@ -106,7 +106,7 @@ func initCache(caching *config.CachingConf) error {
 }
 
 func initStorage(
-	storageConf *config.StorageConf, usersHash storage.Argon2idParams,
+	storageConf *config.StorageConf, caching *config.CachingConf, usersHash storage.Argon2idParams,
 ) (model.Backends, error) {
 	cfg := storage.Config{
 		Driver:         storageConf.Driver,
@@ -116,7 +116,41 @@ func initStorage(
 		UsersHash:      usersHash,
 		JTIStorageType: storageConf.EndpointAuth.JTIBackend,
 	}
-	return storage.LoadStorageBackends(cfg)
+	backs, err := storage.LoadStorageBackends(cfg)
+	if err != nil {
+		return model.Backends{}, err
+	}
+	if dedicatedJTICacheRequired(storageConf.EndpointAuth.JTIBackend, caching) {
+		if caching.Disabled {
+			log.Warn().
+				Dur("jti_cache_lifetime", storage.DefaultJTIMemoryCacheLifetime).
+				Msg("cache is disabled; using a dedicated per-process in-memory cache for JTI replay prevention")
+		} else {
+			log.Warn().
+				Dur("cache_max_lifetime", caching.MaxLifetime.Duration()).
+				Dur("jti_cache_lifetime", storage.DefaultJTIMemoryCacheLifetime).
+				Msg("cache.max_lifetime is shorter than the JTI retention period; using a dedicated per-process in-memory cache for JTI replay prevention")
+		}
+		backs.JTI = storage.NewJTIMemoryCacheStorage(storage.DefaultJTIMemoryCacheLifetime)
+	}
+	return backs, nil
+}
+
+// dedicatedJTICacheRequired reports whether the cache JTI backend must use
+// its own in-memory cache because the shared cache cannot retain JTIs long
+// enough for replay detection (or caching is disabled).
+func dedicatedJTICacheRequired(jtiBackend storage.JTIStorageType, caching *config.CachingConf) bool {
+	if jtiBackend != "" && jtiBackend != storage.JTIStorageCache {
+		return false
+	}
+	if caching == nil {
+		return false
+	}
+	if caching.Disabled {
+		return true
+	}
+	maxLifetime := caching.MaxLifetime.Duration()
+	return maxLifetime > 0 && maxLifetime < storage.DefaultJTIMemoryCacheLifetime
 }
 
 func initLighthouse(c *config.Config, backs model.Backends, statsConfig stats.Config) (

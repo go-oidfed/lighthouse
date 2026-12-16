@@ -50,7 +50,7 @@ func (h *trustAnchorsHandlers) list(c fiber.Ctx) error {
 }
 
 func (h *trustAnchorsHandlers) get(c fiber.Ctx) error {
-	item, err := h.store.Get(c.Params("id"))
+	item, err := h.store.Get(pathParam(c, "id"))
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
@@ -93,8 +93,9 @@ func (h *trustAnchorsHandlers) update(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
-	before, _ := h.store.Get(c.Params("id"))
-	item, err := h.store.Update(c.Params("id"), req)
+	id := pathParam(c, "id")
+	before, _ := h.store.Get(id)
+	item, err := h.store.Update(id, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
@@ -134,8 +135,9 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid jwks"))
 	}
 	req.JWKS = jwks
-	before, _ := h.store.Get(c.Params("id"))
-	item, err := h.store.Patch(c.Params("id"), req)
+	id := pathParam(c, "id")
+	before, _ := h.store.Get(id)
+	item, err := h.store.Patch(id, req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
@@ -153,21 +155,29 @@ func (h *trustAnchorsHandlers) patch(c fiber.Ctx) error {
 }
 
 func (h *trustAnchorsHandlers) delete(c fiber.Ctx) error {
-	id := c.Params("id")
-	before, _ := h.store.Get(id)
-	// Stop refresher polling for this TA before deleting.
-	if r := h.controller.TAJWKSRefresher(); r != nil {
-		r.Remove(id)
-	}
-	if err := h.store.Delete(id); err != nil {
+	id := pathParam(c, "id")
+	// Resolve the row first: id may be the numeric ID, while the refresher
+	// and the repository know the trust anchor by its entity ID.
+	before, err := h.store.Get(id)
+	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
+	if err = h.store.Delete(id); err != nil {
+		if _, ok := errors.AsType[model.NotFoundError](err); ok {
+			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust anchor not found"))
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
+	}
+	// Stop polling only once the delete succeeded.
+	if r := h.controller.TAJWKSRefresher(); r != nil {
+		r.Remove(before.EntityID)
+	}
+	h.controller.RemoveTrustAnchor(before.EntityID)
 	// A deletion has no after state; the removed resource is the before state.
 	SetAuditDataBefore(c, before)
-	h.controller.RemoveTrustAnchor(id)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

@@ -101,7 +101,7 @@ func (h *generalPolicyHandlers) deleteAll(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) getEntityType(c fiber.Ctx) error {
-	et := c.Params("entityType")
+	et := pathParam(c, "entityType")
 	mp, found, err := h.store.load()
 	if err != nil {
 		return writeServerError(c, err)
@@ -117,7 +117,7 @@ func (h *generalPolicyHandlers) getEntityType(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) putEntityType(c fiber.Ctx) error {
-	et := c.Params("entityType")
+	et := pathParam(c, "entityType")
 	var body oidfed.MetadataPolicy
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -134,7 +134,7 @@ func (h *generalPolicyHandlers) putEntityType(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) postEntityType(c fiber.Ctx) error {
-	et := c.Params("entityType")
+	et := pathParam(c, "entityType")
 	var body oidfed.MetadataPolicy
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -156,7 +156,7 @@ func (h *generalPolicyHandlers) postEntityType(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) deleteEntityType(c fiber.Ctx) error {
-	et := c.Params("entityType")
+	et := pathParam(c, "entityType")
 	mp, _, err := h.store.load()
 	if err != nil {
 		return writeServerError(c, err)
@@ -167,8 +167,8 @@ func (h *generalPolicyHandlers) deleteEntityType(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) getClaim(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	mp, found, err := h.store.load()
 	if err != nil {
 		return writeServerError(c, err)
@@ -188,8 +188,8 @@ func (h *generalPolicyHandlers) getClaim(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) putClaim(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	var body oidfed.MetadataPolicyEntry
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -206,8 +206,8 @@ func (h *generalPolicyHandlers) putClaim(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) postClaim(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	var body oidfed.MetadataPolicyEntry
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -229,8 +229,8 @@ func (h *generalPolicyHandlers) postClaim(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) deleteClaim(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	mp, _ := h.store.loadRaw()
 	if mp != nil {
 		if m := mp[et]; m != nil {
@@ -245,9 +245,9 @@ func (h *generalPolicyHandlers) deleteClaim(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) getOperator(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 	mp, found, err := h.store.load()
 	if err != nil {
 		return writeServerError(c, err)
@@ -267,9 +267,9 @@ func (h *generalPolicyHandlers) getOperator(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) putOperator(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 	var val any
 	if err := c.Bind().Body(&val); err != nil {
 		return writeBadBody(c)
@@ -299,9 +299,9 @@ func (h *generalPolicyHandlers) putOperator(c fiber.Ctx) error {
 }
 
 func (h *generalPolicyHandlers) deleteOperator(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 	mp, _ := h.store.loadRaw()
 	if mp != nil {
 		if m := mp[et]; m != nil {
@@ -337,7 +337,7 @@ func (h *subordinatePolicyHandlers) getAll(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) putAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var body oidfed.MetadataPolicies
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -373,7 +373,7 @@ func (h *subordinatePolicyHandlers) putAll(c fiber.Ctx) error {
 // (merge-patch): only entity types in the body change, their claim entries
 // merge recursively, and setting an entity type to null deletes its policies.
 func (h *subordinatePolicyHandlers) patchAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	patch, err := validMergePatchBody(c.Body())
 	if err != nil {
 		return writeBadBody(c)
@@ -413,7 +413,7 @@ func (h *subordinatePolicyHandlers) patchAll(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) postAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var result *oidfed.MetadataPolicies
 	store := &generalMetadataPolicyStore{kv: h.storages.KV}
 
@@ -456,7 +456,7 @@ func (h *subordinatePolicyHandlers) postAll(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) deleteAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var before json.RawMessage
 	err := h.storages.InTransaction(
@@ -485,7 +485,7 @@ func (h *subordinatePolicyHandlers) deleteAll(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) getEntityType(c fiber.Ctx) error {
-	et := c.Params("entityType")
+	et := pathParam(c, "entityType")
 	info, ok := handleSubordinateLookup(c, h.storages.Subordinates)
 	if !ok {
 		return nil
@@ -501,8 +501,8 @@ func (h *subordinatePolicyHandlers) getEntityType(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) putEntityType(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
 	var body oidfed.MetadataPolicy
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -541,8 +541,8 @@ func (h *subordinatePolicyHandlers) putEntityType(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) postEntityType(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
 	var body oidfed.MetadataPolicy
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -588,8 +588,8 @@ func (h *subordinatePolicyHandlers) postEntityType(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) deleteEntityType(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
 
 	var before json.RawMessage
 	err := h.storages.InTransaction(
@@ -621,8 +621,8 @@ func (h *subordinatePolicyHandlers) deleteEntityType(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) getClaim(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	info, ok := handleSubordinateLookup(c, h.storages.Subordinates)
 	if !ok {
 		return nil
@@ -642,9 +642,9 @@ func (h *subordinatePolicyHandlers) getClaim(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) putClaim(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	var body oidfed.MetadataPolicyEntry
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -683,9 +683,9 @@ func (h *subordinatePolicyHandlers) putClaim(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) postClaim(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 	var body oidfed.MetadataPolicyEntry
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -736,9 +736,9 @@ func (h *subordinatePolicyHandlers) postClaim(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) deleteClaim(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
-	claim := c.Params("claim")
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
 
 	var before json.RawMessage
 	err := h.storages.InTransaction(
@@ -778,9 +778,9 @@ func (h *subordinatePolicyHandlers) deleteClaim(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) getOperator(c fiber.Ctx) error {
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 	info, ok := handleSubordinateLookup(c, h.storages.Subordinates)
 	if !ok {
 		return nil
@@ -804,10 +804,10 @@ func (h *subordinatePolicyHandlers) getOperator(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) putOperator(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 	var body any
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
 		return writeBadBody(c)
@@ -866,10 +866,10 @@ func (h *subordinatePolicyHandlers) putOperator(c fiber.Ctx) error {
 }
 
 func (h *subordinatePolicyHandlers) deleteOperator(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	et := c.Params("entityType")
-	claim := c.Params("claim")
-	op := oidfed.PolicyOperatorName(c.Params("operator"))
+	id := pathParam(c, "subordinateID")
+	et := pathParam(c, "entityType")
+	claim := pathParam(c, "claim")
+	op := oidfed.PolicyOperatorName(pathParam(c, "operator"))
 
 	var before json.RawMessage
 	err := h.storages.InTransaction(
@@ -976,7 +976,7 @@ func (h *metadataPolicyCritHandlers) post(c fiber.Ctx) error {
 }
 
 func (h *metadataPolicyCritHandlers) delete(c fiber.Ctx) error {
-	operator := c.Params("operator")
+	operator := pathParam(c, "operator")
 	operators, err := h.load()
 	if err != nil {
 		return writeServerError(c, err)

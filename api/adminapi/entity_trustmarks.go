@@ -83,7 +83,7 @@ func registerEntityTrustMarks(
 	// GET /:trustMarkID - Get a single trust mark
 	g.Get(
 		"/:trustMarkID", func(c fiber.Ctx) error {
-			item, err := store.Get(c.Params("trustMarkID"))
+			item, err := store.Get(pathParam(c, "trustMarkID"))
 			if err != nil {
 				return handleStoreError(c, err, "trust mark not found")
 			}
@@ -98,7 +98,7 @@ func registerEntityTrustMarks(
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			id := c.Params("trustMarkID")
+			id := pathParam(c, "trustMarkID")
 			before, _ := store.Get(id)
 			item, err := store.Update(id, req)
 			if err != nil {
@@ -124,7 +124,7 @@ func registerEntityTrustMarks(
 				// previously silently dropped by the binder).
 				req.TrustMarkType = nil
 			}
-			id := c.Params("trustMarkID")
+			id := pathParam(c, "trustMarkID")
 			before, _ := store.Get(id)
 			item, err := store.Patch(id, req)
 			if err != nil {
@@ -140,7 +140,7 @@ func registerEntityTrustMarks(
 	// DELETE /:trustMarkID - Delete a trust mark
 	withCacheWipe.Delete(
 		"/:trustMarkID", func(c fiber.Ctx) error {
-			id := c.Params("trustMarkID")
+			id := pathParam(c, "trustMarkID")
 			before, _ := store.Get(id)
 			if err := store.Delete(id); err != nil {
 				return handleStoreError(c, err, "trust mark not found")

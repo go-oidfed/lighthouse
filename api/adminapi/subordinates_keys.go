@@ -52,7 +52,7 @@ func handleGetSubordinateJWKS(subordinates model.SubordinateStorageBackend) fibe
 
 func handlePutSubordinateJWKS(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		var body model.JWKS
 		if err := c.Bind().Body(&body); err != nil {
 			return writeBadBody(c)
@@ -108,7 +108,7 @@ func handlePutSubordinateJWKS(storages model.Backends) fiber.Handler {
 
 func handlePostSubordinateJWK(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		// Parse single JWK from body
 		var jwkMap map[string]any
 		if err := json.Unmarshal(c.Body(), &jwkMap); err != nil {
@@ -170,8 +170,8 @@ func handlePostSubordinateJWK(storages model.Backends) fiber.Handler {
 
 func handleDeleteSubordinateJWK(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
-		kid := c.Params("kid")
+		id := pathParam(c, "subordinateID")
+		kid := pathParam(c, "kid")
 
 		var before *model.ExtendedSubordinateInfo
 		err := storages.InTransaction(func(tx *model.Backends) error {

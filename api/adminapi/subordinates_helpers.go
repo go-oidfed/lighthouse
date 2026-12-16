@@ -86,7 +86,7 @@ func getSubordinateByDBIDForUpdate(subordinates model.SubordinateStorageBackend,
 func handleSubordinateLookup(
 	c fiber.Ctx, subordinates model.SubordinateStorageBackend,
 ) (*model.ExtendedSubordinateInfo, bool) {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	info, err := getSubordinateByDBID(subordinates, id)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {

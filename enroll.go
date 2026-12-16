@@ -16,6 +16,25 @@ type enrollRequest struct {
 	EntityTypes []string `json:"entity_type" form:"entity_type" query:"entity_type"`
 }
 
+// runSubordinateTransaction runs fn against the transaction-scoped subordinate
+// storage when the LightHouse has transaction support, otherwise against the
+// passed storage backend.
+func runSubordinateTransaction(
+	storages *model.Backends, fallback model.SubordinateStorageBackend,
+	fn func(model.SubordinateStorageBackend) error,
+) error {
+	if storages == nil || storages.Transaction == nil {
+		return fn(fallback)
+	}
+	return storages.Transaction(func(tx *model.Backends) error {
+		s := fallback
+		if tx != nil && tx.Subordinates != nil {
+			s = tx.Subordinates
+		}
+		return fn(s)
+	})
+}
+
 // AddEnrollEndpoint adds an endpoint to enroll to this IA/TA
 func (fed *LightHouse) AddEnrollEndpoint(
 	endpoint EndpointConf,
@@ -63,6 +82,30 @@ func (fed *LightHouse) AddEnrollEndpoint(
 			ctx.Status(fiber.StatusBadRequest)
 			return ctx.JSON(oidfed.ErrorInvalidRequest("required parameter 'sub' not given"))
 		}
+		writeActiveStatement := func(info *model.ExtendedSubordinateInfo) error {
+			// This is not necessarily needed, but we return a fetch response
+			payload := fed.CreateSubordinateStatement(info)
+			jwt, err := fed.SignEntityStatement(payload)
+			if err != nil {
+				ctx.Status(fiber.StatusInternalServerError)
+				return ctx.JSON(oidfed.ErrorServerError(err.Error()))
+			}
+			ctx.Set(fiber.HeaderContentType, oidfedconst.ContentTypeEntityStatement)
+			ctx.Status(fiber.StatusCreated)
+			return ctx.Send(jwt)
+		}
+		writePending := func() error {
+			ctx.Status(fiber.StatusAccepted)
+			return ctx.JSON(
+				oidfed.ErrorInvalidRequest(
+					"the enrollment needs to be approved by an administrator",
+				),
+			)
+		}
+		writeBlocked := func() error {
+			ctx.Status(fiber.StatusForbidden)
+			return ctx.JSON(oidfed.ErrorInvalidRequest("the entity cannot enroll"))
+		}
 		storedInfo, err := store.Get(req.Subject)
 		if err != nil {
 			ctx.Status(fiber.StatusInternalServerError)
@@ -71,26 +114,11 @@ func (fed *LightHouse) AddEnrollEndpoint(
 		if storedInfo != nil { // Already a subordinate
 			switch storedInfo.Status {
 			case model.StatusActive:
-				// This is not necessarily needed, but we return a fetch response
-				payload := fed.CreateSubordinateStatement(storedInfo)
-				jwt, err := fed.SignEntityStatement(payload)
-				if err != nil {
-					ctx.Status(fiber.StatusInternalServerError)
-					return ctx.JSON(oidfed.ErrorServerError(err.Error()))
-				}
-				ctx.Set(fiber.HeaderContentType, oidfedconst.ContentTypeEntityStatement)
-				ctx.Status(fiber.StatusCreated)
-				return ctx.Send(jwt)
+				return writeActiveStatement(storedInfo)
 			case model.StatusPending:
-				ctx.Status(fiber.StatusAccepted)
-				return ctx.JSON(
-					oidfed.ErrorInvalidRequest(
-						"the enrollment needs to be approved by an administrator",
-					),
-				)
+				return writePending()
 			case model.StatusBlocked:
-				ctx.Status(fiber.StatusForbidden)
-				return ctx.JSON(oidfed.ErrorInvalidRequest("the entity cannot enroll"))
+				return writeBlocked()
 			default:
 			}
 		}
@@ -123,30 +151,56 @@ func (fed *LightHouse) AddEnrollEndpoint(
 		for i, t := range req.EntityTypes {
 			subEntityTypes[i] = model.SubordinateEntityType{EntityType: t}
 		}
-		info := model.ExtendedSubordinateInfo{
-			JWKS: model.NewJWKS(entityConfig.JWKS),
-			BasicSubordinateInfo: model.BasicSubordinateInfo{
-				EntityID:               entityConfig.Subject,
-				SubordinateEntityTypes: subEntityTypes,
-				Status:                 model.StatusActive,
-			},
-		}
-		if err = store.Add(info); err != nil {
-			ctx.Status(fiber.StatusInternalServerError)
-			return ctx.JSON(oidfed.ErrorServerError(err.Error()))
-		}
-		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeCreated, req.EntityTypes, "enrolled")
-		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
-		// This is not necessarily needed, but we return a fetch response
-		payload := fed.CreateSubordinateStatement(&info)
-		jwt, err := fed.SignEntityStatement(payload)
+		var finalInfo *model.ExtendedSubordinateInfo
+		var concurrentStatus *model.Status
+		err = runSubordinateTransaction(&fed.storages, store, func(s model.SubordinateStorageBackend) error {
+			current, err := s.Get(entityConfig.Subject)
+			if err != nil {
+				return err
+			}
+			if current != nil {
+				switch current.Status {
+				case model.StatusActive, model.StatusPending, model.StatusBlocked:
+					status := current.Status
+					concurrentStatus = &status
+					finalInfo = current
+					return nil
+				case model.StatusInactive:
+				default:
+				}
+			}
+			if err := s.Enroll(
+				entityConfig.Subject, model.StatusActive,
+				model.NewJWKS(entityConfig.JWKS), subEntityTypes,
+			); err != nil {
+				return err
+			}
+			finalInfo, err = s.Get(entityConfig.Subject)
+			if err != nil {
+				return err
+			}
+			if finalInfo == nil {
+				return model.NotFoundError("subordinate not found after enrollment")
+			}
+			return nil
+		})
 		if err != nil {
 			ctx.Status(fiber.StatusInternalServerError)
 			return ctx.JSON(oidfed.ErrorServerError(err.Error()))
 		}
-		ctx.Set(fiber.HeaderContentType, oidfedconst.ContentTypeEntityStatement)
-		ctx.Status(fiber.StatusCreated)
-		return ctx.Send(jwt)
+		if concurrentStatus != nil {
+			switch *concurrentStatus {
+			case model.StatusActive:
+				return writeActiveStatement(finalInfo)
+			case model.StatusPending:
+				return writePending()
+			case model.StatusBlocked:
+				return writeBlocked()
+			}
+		}
+		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeCreated, req.EntityTypes, "enrolled")
+		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
+		return writeActiveStatement(finalInfo)
 	}
 
 	if endpoint.AuthEnabled {

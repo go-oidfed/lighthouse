@@ -55,7 +55,7 @@ func (h *trustMarkSpecHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSpecHandlers) get(c fiber.Ctx) error {
-	item, err := h.store.Get(c.Params("trustMarkSpecID"))
+	item, err := h.store.Get(pathParam(c, "trustMarkSpecID"))
 	if err != nil {
 		return h.handleError(c, err)
 	}
@@ -70,7 +70,7 @@ func (h *trustMarkSpecHandlers) update(c fiber.Ctx) error {
 	if spec.TrustMarkType == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("trust_mark_type is required"))
 	}
-	specID := c.Params("trustMarkSpecID")
+	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
 	before, _ := h.store.Get(specID)
 	updated, err := h.store.Update(specID, &spec)
@@ -88,7 +88,7 @@ func (h *trustMarkSpecHandlers) patch(c fiber.Ctx) error {
 	if err := c.Bind().Body(&updates); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 	}
-	specID := c.Params("trustMarkSpecID")
+	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
 	before, _ := h.store.Get(specID)
 	patched, err := h.store.Patch(specID, updates)
@@ -102,7 +102,7 @@ func (h *trustMarkSpecHandlers) patch(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSpecHandlers) delete(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
+	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
 	before, _ := h.store.Get(specID)
 	if err := h.store.Delete(specID); err != nil {
@@ -163,7 +163,7 @@ type trustMarkSubjectHandlers struct {
 }
 
 func (h *trustMarkSubjectHandlers) list(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
+	specID := pathParam(c, "trustMarkSpecID")
 	var statusFilter *model.Status
 	if statusStr := c.Query("status"); statusStr != "" {
 		s, err := model.ParseStatus(statusStr)
@@ -180,7 +180,7 @@ func (h *trustMarkSubjectHandlers) list(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) create(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
+	specID := pathParam(c, "trustMarkSpecID")
 	var subject model.AddTrustMarkSubject
 	if err := c.Bind().Body(&subject); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
@@ -202,8 +202,8 @@ func (h *trustMarkSubjectHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) get(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 	subject, err := h.store.GetSubject(specID, subjectID)
 	if err != nil {
 		return h.handleError(c, err)
@@ -212,8 +212,8 @@ func (h *trustMarkSubjectHandlers) get(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) update(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 	var subject model.AddTrustMarkSubject
 	if err := c.Bind().Body(&subject); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
@@ -234,8 +234,8 @@ func (h *trustMarkSubjectHandlers) update(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) patch(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 
 	// Merge-patch (RFC 7386): only fields present are changed; null removes a
 	// member (description, additional_claims). expected_status is only
@@ -305,8 +305,8 @@ func (h *trustMarkSubjectHandlers) patch(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) delete(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 	oldEntityID := h.entityID(specID, subjectID)
 	before, _ := h.store.GetSubject(specID, subjectID)
 	if err := h.store.DeleteSubject(specID, subjectID); err != nil {
@@ -319,8 +319,8 @@ func (h *trustMarkSubjectHandlers) delete(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) updateStatus(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 
 	statusStr := strings.TrimSpace(string(c.Body()))
 	if statusStr == "" {
@@ -342,8 +342,8 @@ func (h *trustMarkSubjectHandlers) updateStatus(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) getAdditionalClaims(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 	subject, err := h.store.GetSubject(specID, subjectID)
 	if err != nil {
 		return h.handleError(c, err)
@@ -355,8 +355,8 @@ func (h *trustMarkSubjectHandlers) getAdditionalClaims(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) putAdditionalClaims(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 	var claims map[string]any
 	if err := c.Bind().Body(&claims); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
@@ -382,8 +382,8 @@ func (h *trustMarkSubjectHandlers) putAdditionalClaims(c fiber.Ctx) error {
 }
 
 func (h *trustMarkSubjectHandlers) copyAdditionalClaims(c fiber.Ctx) error {
-	specID := c.Params("trustMarkSpecID")
-	subjectID := c.Params("trustMarkSubjectID")
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
 
 	spec, err := h.store.Get(specID)
 	if err != nil {

@@ -203,7 +203,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 	})
 
 	g.Get("/:id", func(c fiber.Ctx) error {
-		id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+		id, err := strconv.ParseUint(pathParam(c, "id"), 10, 64)
 		if err != nil {
 			return writeBadRequest(c, "invalid token id")
 		}
@@ -227,7 +227,7 @@ func registerTokens(r fiber.Router, tokens model.TokenStore) {
 	})
 
 	g.Delete("/:id", func(c fiber.Ctx) error {
-		id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+		id, err := strconv.ParseUint(pathParam(c, "id"), 10, 64)
 		if err != nil {
 			return writeBadRequest(c, "invalid token id")
 		}

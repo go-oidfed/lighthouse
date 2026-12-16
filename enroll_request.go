@@ -95,22 +95,57 @@ func (fed *LightHouse) AddEnrollRequestEndpoint(
 		for i, t := range req.EntityTypes {
 			subEntityTypes[i] = model.SubordinateEntityType{EntityType: t}
 		}
-		info := model.ExtendedSubordinateInfo{
-			JWKS: model.NewJWKS(entityConfig.JWKS),
-			BasicSubordinateInfo: model.BasicSubordinateInfo{
-				EntityID:               entityConfig.Subject,
-				SubordinateEntityTypes: subEntityTypes,
-				Status:                 model.StatusPending,
-			},
-		}
-		if err = store.Update(
-			entityConfig.Subject, info,
-		); err != nil {
+		var concurrentStatus *model.Status
+		enrolled := false
+		err = runSubordinateTransaction(&fed.storages, store, func(s model.SubordinateStorageBackend) error {
+			current, err := s.Get(entityConfig.Subject)
+			if err != nil {
+				return err
+			}
+			if current != nil {
+				switch current.Status {
+				case model.StatusActive, model.StatusBlocked, model.StatusPending:
+					status := current.Status
+					concurrentStatus = &status
+					return nil
+				case model.StatusInactive:
+				default:
+				}
+			}
+			if err := s.Enroll(
+				entityConfig.Subject, model.StatusPending,
+				model.NewJWKS(entityConfig.JWKS), subEntityTypes,
+			); err != nil {
+				return err
+			}
+			enrolled = true
+			return nil
+		})
+		if err != nil {
 			ctx.Status(fiber.StatusInternalServerError)
 			return ctx.JSON(oidfed.ErrorServerError(err.Error()))
 		}
-		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeJoinRequested, req.EntityTypes, "requested to join")
-		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
+		if concurrentStatus != nil {
+			switch *concurrentStatus {
+			case model.StatusActive:
+				ctx.Status(fiber.StatusNoContent)
+				return nil
+			case model.StatusBlocked:
+				ctx.Status(fiber.StatusForbidden)
+				return ctx.JSON(
+					oidfed.ErrorInvalidRequest(
+						"the entity cannot enroll",
+					),
+				)
+			case model.StatusPending:
+				ctx.Status(fiber.StatusAccepted)
+				return nil
+			}
+		}
+		if enrolled {
+			fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeJoinRequested, req.EntityTypes, "requested to join")
+			fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
+		}
 		ctx.Status(fiber.StatusAccepted)
 		return nil
 	}

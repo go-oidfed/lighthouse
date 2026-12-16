@@ -101,7 +101,7 @@ func (h *enrollCheckHandlers) check(c fiber.Ctx) error {
 	}
 	defer h.limiter.release()
 
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	info, err := h.storages.Subordinates.GetByDBID(id)
 	if err != nil {
 		return writeServerError(c, err)

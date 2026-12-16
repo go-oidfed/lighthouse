@@ -95,7 +95,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 	}
 	g.Put(
 		"/:username", func(c fiber.Ctx) error {
-			username := c.Params("username")
+			username := pathParam(c, "username")
 			var req updateReq
 			if err := c.Bind().Body(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -147,7 +147,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 
 	g.Get(
 		"/:username", func(c fiber.Ctx) error {
-			username := c.Params("username")
+			username := pathParam(c, "username")
 			u, err := users.Get(username)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -168,7 +168,7 @@ func registerUsers(r fiber.Router, users model.UsersStore) {
 
 	g.Delete(
 		"/:username", func(c fiber.Ctx) error {
-			username := c.Params("username")
+			username := pathParam(c, "username")
 			before, _ := users.Get(username)
 			if err := users.Delete(username); err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {

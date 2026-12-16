@@ -132,7 +132,7 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) get(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	// The DB id must be numeric; a non-numeric id (e.g. a removed v2 granular
 	// route name that now falls through to /:subordinateID) is not found.
 	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
@@ -149,7 +149,7 @@ func (h *subordinatesBaseHandlers) get(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var body model.UpdateSubordinate
 	if err := c.Bind().Body(&body); err != nil {
@@ -329,7 +329,7 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 // are reset to their zero/default value. PATCH (update) is the partial
 // variant.
 func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var body model.ReplaceSubordinate
 	if err := c.Bind().Body(&body); err != nil {
@@ -410,7 +410,7 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var entityID string
 	var before *model.ExtendedSubordinateInfo
@@ -467,7 +467,7 @@ type subordinateExtendedUpdate struct {
 }
 
 func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	body := strings.TrimSpace(string(c.Body()))
 	status, expectedStatus, err := parseStatusChange(body)
@@ -623,7 +623,7 @@ type eventResponse struct {
 }
 
 func (h *historyHandlers) getHistory(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	info, err := h.subordinates.GetByDBID(id)
 	if err != nil {

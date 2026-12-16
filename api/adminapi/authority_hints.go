@@ -71,7 +71,7 @@ func registerAuthorityHints(r fiber.Router, basePath string, store model.Authori
 
 	g.Get(
 		"/:authorityHintID", func(c fiber.Ctx) error {
-			item, err := store.Get(c.Params("authorityHintID"))
+			item, err := store.Get(pathParam(c, "authorityHintID"))
 			if err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
 			}
@@ -88,8 +88,9 @@ func registerAuthorityHints(r fiber.Router, basePath string, store model.Authori
 			if err := validate(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 			}
-			before, _ := store.Get(c.Params("authorityHintID"))
-			item, err := store.Update(c.Params("authorityHintID"), req)
+			id := pathParam(c, "authorityHintID")
+			before, _ := store.Get(id)
+			item, err := store.Update(id, req)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -117,8 +118,9 @@ func registerAuthorityHints(r fiber.Router, basePath string, store model.Authori
 				// to keep the legacy PATCH contract unchanged.
 				delete(patch, "entity_id")
 			}
-			before, _ := store.Get(c.Params("authorityHintID"))
-			item, err := store.Patch(c.Params("authorityHintID"), patch)
+			id := pathParam(c, "authorityHintID")
+			before, _ := store.Get(id)
+			item, err := store.Patch(id, patch)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -137,7 +139,7 @@ func registerAuthorityHints(r fiber.Router, basePath string, store model.Authori
 
 	withCacheWipe.Delete(
 		"/:authorityHintID", func(c fiber.Ctx) error {
-			id := c.Params("authorityHintID")
+			id := pathParam(c, "authorityHintID")
 			before, _ := store.Get(id)
 			if err := store.Delete(id); err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
