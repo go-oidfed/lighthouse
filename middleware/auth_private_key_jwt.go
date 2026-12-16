@@ -20,7 +20,7 @@ import (
 // assertion's jti is kept for replay detection until exp; the cache JTI
 // backend cannot keep it longer than the cache's max_lifetime, and a long
 // lived assertion would stay usable after its jti is gone.
-const maxAssertionLifetime = 5 * time.Minute
+const maxAssertionLifetime = model.MaxClientAssertionLifetime
 
 // maxJTILength is the size of the stored JTI column (model.JTIUsed).
 const maxJTILength = 255

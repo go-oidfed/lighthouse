@@ -169,7 +169,11 @@ authentication replay prevention.
 Specifies the backend used for JWT ID (JTI) replay prevention storage. Valid values:
 
 - `"cache"` — Uses the configured cache backend (Redis or in-memory). JTIs expire
-  automatically based on their TTL. No cleanup required.
+  automatically based on their TTL. No cleanup required. If caching is disabled
+  (`cache.disabled: true`) or `cache.max_lifetime` is shorter than the JTI
+  retention period (6 minutes: the 5-minute assertion lifetime plus 1 minute of
+  clock-skew buffer), LightHouse logs a warning at startup and uses a dedicated
+  in-memory cache for JTIs instead of the shared cache.
 - `"db"` — Uses the database table `jtis_used`. Requires periodic cleanup via
   [`jti_cleanup_interval`](#jti_cleanup_interval).
 
