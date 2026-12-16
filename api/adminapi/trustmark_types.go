@@ -45,7 +45,7 @@ func (h *trustMarkTypesHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *trustMarkTypesHandlers) get(c fiber.Ctx) error {
-	item, err := h.store().Get(c.Params("trustMarkTypeID"))
+	item, err := h.store().Get(pathParam(c, "trustMarkTypeID"))
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 	}
@@ -53,7 +53,7 @@ func (h *trustMarkTypesHandlers) get(c fiber.Ctx) error {
 }
 
 func (h *trustMarkTypesHandlers) update(c fiber.Ctx) error {
-	trustMarkTypeID := c.Params("trustMarkTypeID")
+	trustMarkTypeID := pathParam(c, "trustMarkTypeID")
 	var req model.AddTrustMarkType
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
@@ -112,7 +112,7 @@ func (*trustMarkTypesHandlers) updateOwnerInTx(
 }
 
 func (h *trustMarkTypesHandlers) delete(c fiber.Ctx) error {
-	if err := h.store().Delete(c.Params("trustMarkTypeID")); err != nil {
+	if err := h.store().Delete(pathParam(c, "trustMarkTypeID")); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
 		}
@@ -137,7 +137,7 @@ type trustMarkIssuersHandlers struct {
 }
 
 func (h *trustMarkIssuersHandlers) list(c fiber.Ctx) error {
-	issuers, err := h.store.ListIssuers(c.Params("trustMarkTypeID"))
+	issuers, err := h.store.ListIssuers(pathParam(c, "trustMarkTypeID"))
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
@@ -152,7 +152,7 @@ func (h *trustMarkIssuersHandlers) set(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	issuers, err := h.store.SetIssuers(c.Params("trustMarkTypeID"), req)
+	issuers, err := h.store.SetIssuers(pathParam(c, "trustMarkTypeID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
@@ -167,7 +167,7 @@ func (h *trustMarkIssuersHandlers) add(c fiber.Ctx) error {
 	if err := c.Bind().Body(&issuer); err != nil || (issuer.Issuer == "" && issuer.IssuerID == nil) {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 	}
-	issuers, err := h.store.AddIssuer(c.Params("trustMarkTypeID"), issuer)
+	issuers, err := h.store.AddIssuer(pathParam(c, "trustMarkTypeID"), issuer)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
@@ -178,8 +178,8 @@ func (h *trustMarkIssuersHandlers) add(c fiber.Ctx) error {
 }
 
 func (h *trustMarkIssuersHandlers) delete(c fiber.Ctx) error {
-	trustMarkTypeID := c.Params("trustMarkTypeID")
-	issuerIDParam := c.Params("issuerID")
+	trustMarkTypeID := pathParam(c, "trustMarkTypeID")
+	issuerIDParam := pathParam(c, "issuerID")
 
 	issuerID, err := h.resolveIssuerID(trustMarkTypeID, issuerIDParam)
 	if err != nil {
@@ -240,7 +240,7 @@ type trustMarkOwnerHandlers struct {
 }
 
 func (h *trustMarkOwnerHandlers) get(c fiber.Ctx) error {
-	owner, err := h.store.GetOwner(c.Params("trustMarkTypeID"))
+	owner, err := h.store.GetOwner(pathParam(c, "trustMarkTypeID"))
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark owner not found"))
@@ -258,7 +258,7 @@ func (h *trustMarkOwnerHandlers) update(c fiber.Ctx) error {
 	if req.EntityID == "" && req.OwnerID == nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id or owner_id is required"))
 	}
-	owner, err := h.store.UpdateOwner(c.Params("trustMarkTypeID"), req)
+	owner, err := h.store.UpdateOwner(pathParam(c, "trustMarkTypeID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark owner not found"))
@@ -279,7 +279,7 @@ func (h *trustMarkOwnerHandlers) create(c fiber.Ctx) error {
 	if req.EntityID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
-	owner, err := h.store.CreateOwner(c.Params("trustMarkTypeID"), req)
+	owner, err := h.store.CreateOwner(pathParam(c, "trustMarkTypeID"), req)
 	if err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark type not found"))
@@ -293,7 +293,7 @@ func (h *trustMarkOwnerHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *trustMarkOwnerHandlers) delete(c fiber.Ctx) error {
-	if err := h.store.DeleteOwner(c.Params("trustMarkTypeID")); err != nil {
+	if err := h.store.DeleteOwner(pathParam(c, "trustMarkTypeID")); err != nil {
 		if _, ok := errors.AsType[model.NotFoundError](err); ok {
 			return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("trust mark owner not found"))
 		}

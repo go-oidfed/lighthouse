@@ -69,7 +69,7 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 
 	g.Get(
 		"/:authorityHintID", func(c fiber.Ctx) error {
-			item, err := store.Get(c.Params("authorityHintID"))
+			item, err := store.Get(pathParam(c, "authorityHintID"))
 			if err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
 			}
@@ -86,7 +86,7 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 			if err := validate(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 			}
-			item, err := store.Update(c.Params("authorityHintID"), req)
+			item, err := store.Update(pathParam(c, "authorityHintID"), req)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -107,7 +107,7 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 			if err := c.Bind().Body(&patch); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			item, err := store.Patch(c.Params("authorityHintID"), patch)
+			item, err := store.Patch(pathParam(c, "authorityHintID"), patch)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -124,10 +124,10 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 
 	withCacheWipe.Delete(
 		"/:authorityHintID", func(c fiber.Ctx) error {
-			if err := store.Delete(c.Params("authorityHintID")); err != nil {
+			if err := store.Delete(pathParam(c, "authorityHintID")); err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
 			}
-			reapplyAuthorizationHintsHook(applyHook, c.Params("authorityHintID"))
+			reapplyAuthorizationHintsHook(applyHook, pathParam(c, "authorityHintID"))
 			return c.SendStatus(fiber.StatusNoContent)
 		},
 	)

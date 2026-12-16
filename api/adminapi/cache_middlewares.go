@@ -40,7 +40,7 @@ func subordinateStatementsCacheInvalidationMiddleware(subordinates model.Subordi
 		}
 		status := c.Response().StatusCode()
 		if status >= 200 && status < 400 {
-			if id := c.Params("subordinateID"); id != "" && subordinates != nil {
+			if id := pathParam(c, "subordinateID"); id != "" && subordinates != nil {
 				info, err := subordinates.GetByDBID(id)
 				if err != nil || info == nil {
 					_ = cache.Clear(internal.CacheKeySubordinateStatement)

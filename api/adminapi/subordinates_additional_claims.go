@@ -40,7 +40,7 @@ func registerSubordinateAdditionalClaims(
 
 func handleListSubordinateAdditionalClaims(subordinates model.SubordinateStorageBackend) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		claims, err := subordinates.ListAdditionalClaims(id)
 		if err != nil {
 			if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -54,7 +54,7 @@ func handleListSubordinateAdditionalClaims(subordinates model.SubordinateStorage
 
 func handlePutSubordinateAdditionalClaims(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		var req []model.AddAdditionalClaim
 		if err := c.Bind().Body(&req); err != nil {
 			return writeBadBody(c)
@@ -89,7 +89,7 @@ func handlePutSubordinateAdditionalClaims(storages model.Backends) fiber.Handler
 
 func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id := c.Params("subordinateID")
+		id := pathParam(c, "subordinateID")
 		var req model.AddAdditionalClaim
 		if err := c.Bind().Body(&req); err != nil {
 			return writeBadBody(c)
@@ -130,8 +130,8 @@ func handlePostSubordinateAdditionalClaim(storages model.Backends) fiber.Handler
 
 func handleGetSubordinateAdditionalClaim(subordinates model.SubordinateStorageBackend) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		subID := c.Params("subordinateID")
-		claimID := c.Params("additionalClaimsID")
+		subID := pathParam(c, "subordinateID")
+		claimID := pathParam(c, "additionalClaimsID")
 		claim, err := subordinates.GetAdditionalClaim(subID, claimID)
 		if err != nil {
 			if _, ok := errors.AsType[model.NotFoundError](err); ok {
@@ -145,8 +145,8 @@ func handleGetSubordinateAdditionalClaim(subordinates model.SubordinateStorageBa
 
 func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		subID := c.Params("subordinateID")
-		claimID := c.Params("additionalClaimsID")
+		subID := pathParam(c, "subordinateID")
+		claimID := pathParam(c, "additionalClaimsID")
 		var req model.AddAdditionalClaim
 		if err := c.Bind().Body(&req); err != nil {
 			return writeBadBody(c)
@@ -190,8 +190,8 @@ func handleUpdateSubordinateAdditionalClaim(storages model.Backends) fiber.Handl
 
 func handleDeleteSubordinateAdditionalClaim(storages model.Backends) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		subID := c.Params("subordinateID")
-		claimID := c.Params("additionalClaimsID")
+		subID := pathParam(c, "subordinateID")
+		claimID := pathParam(c, "additionalClaimsID")
 
 		err := storages.InTransaction(
 			func(tx *model.Backends) error {
@@ -342,7 +342,7 @@ func handlePostGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 
 func handleGetGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		idStr := c.Params("additionalClaimsID")
+		idStr := pathParam(c, "additionalClaimsID")
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid additionalClaimsID"))
@@ -362,7 +362,7 @@ func handleGetGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 
 func handleUpdateGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		idStr := c.Params("additionalClaimsID")
+		idStr := pathParam(c, "additionalClaimsID")
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid additionalClaimsID"))
@@ -408,7 +408,7 @@ func handleUpdateGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 
 func handleDeleteGeneralAdditionalClaim(kv model.KeyValueStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		idStr := c.Params("additionalClaimsID")
+		idStr := pathParam(c, "additionalClaimsID")
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid additionalClaimsID"))

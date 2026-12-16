@@ -51,7 +51,7 @@ func (h *subordinateConstraintsHandlers) getAll(c fiber.Ctx) error {
 }
 
 func (h *subordinateConstraintsHandlers) putAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var body oidfed.ConstraintSpecification
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -80,7 +80,7 @@ func (h *subordinateConstraintsHandlers) putAll(c fiber.Ctx) error {
 }
 
 func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var result *oidfed.ConstraintSpecification
 	store := &generalConstraintsStore{kv: h.storages.KV}
 
@@ -116,7 +116,7 @@ func (h *subordinateConstraintsHandlers) postAll(c fiber.Ctx) error {
 }
 
 func (h *subordinateConstraintsHandlers) deleteAll(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
@@ -149,7 +149,7 @@ func (h *subordinateConstraintsHandlers) getMaxPathLength(c fiber.Ctx) error {
 }
 
 func (h *subordinateConstraintsHandlers) putMaxPathLength(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	if len(c.Body()) == 0 {
 		return writeBadRequest(c, "empty body")
 	}
@@ -187,7 +187,7 @@ func (h *subordinateConstraintsHandlers) putMaxPathLength(c fiber.Ctx) error {
 }
 
 func (h *subordinateConstraintsHandlers) deleteMaxPathLength(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
@@ -226,7 +226,7 @@ func (h *subordinateConstraintsHandlers) getNamingConstraints(c fiber.Ctx) error
 }
 
 func (h *subordinateConstraintsHandlers) putNamingConstraints(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var body oidfed.NamingConstraints
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -258,7 +258,7 @@ func (h *subordinateConstraintsHandlers) putNamingConstraints(c fiber.Ctx) error
 }
 
 func (h *subordinateConstraintsHandlers) deleteNamingConstraints(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	err := h.storages.InTransaction(
 		func(tx *model.Backends) error {
@@ -297,7 +297,7 @@ func (h *subordinateConstraintsHandlers) getAllowedEntityTypes(c fiber.Ctx) erro
 }
 
 func (h *subordinateConstraintsHandlers) putAllowedEntityTypes(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	var body []string
 	if err := c.Bind().Body(&body); err != nil {
 		return writeBadBody(c)
@@ -331,7 +331,7 @@ func (h *subordinateConstraintsHandlers) putAllowedEntityTypes(c fiber.Ctx) erro
 }
 
 func (h *subordinateConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	if len(c.Body()) == 0 {
 		return writeBadRequest(c, "empty body")
 	}
@@ -369,8 +369,8 @@ func (h *subordinateConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) err
 }
 
 func (h *subordinateConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
-	entityType := c.Params("entityType")
+	id := pathParam(c, "subordinateID")
+	entityType := pathParam(c, "entityType")
 
 	var result []string
 	err := h.storages.InTransaction(
@@ -499,7 +499,7 @@ func (h *generalConstraintsHandlers) postAllowedEntityTypes(c fiber.Ctx) error {
 }
 
 func (h *generalConstraintsHandlers) deleteAllowedEntityType(c fiber.Ctx) error {
-	entityType := c.Params("entityType")
+	entityType := pathParam(c, "entityType")
 	cs, found, err := h.store.load()
 	if err != nil {
 		return writeServerError(c, err)

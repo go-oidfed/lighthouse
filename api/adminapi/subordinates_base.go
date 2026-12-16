@@ -126,7 +126,7 @@ func (h *subordinatesBaseHandlers) create(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) get(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 	info, err := h.storages.Subordinates.GetByDBID(id)
 	if err != nil {
 		return writeServerError(c, err)
@@ -138,7 +138,7 @@ func (h *subordinatesBaseHandlers) get(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var body model.UpdateSubordinate
 	if err := c.Bind().Body(&body); err != nil {
@@ -205,7 +205,7 @@ func (h *subordinatesBaseHandlers) update(c fiber.Ctx) error {
 // are reset to their zero/default value. PATCH (update) is the partial
 // variant.
 func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var body model.ReplaceSubordinate
 	if err := c.Bind().Body(&body); err != nil {
@@ -260,7 +260,7 @@ func (h *subordinatesBaseHandlers) replace(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	var entityID string
 	err := h.storages.InTransaction(
@@ -292,7 +292,7 @@ func (h *subordinatesBaseHandlers) delete(c fiber.Ctx) error {
 }
 
 func (h *subordinatesBaseHandlers) updateStatus(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	statusStr := strings.TrimSpace(string(c.Body()))
 	if statusStr == "" {
@@ -370,7 +370,7 @@ type eventResponse struct {
 }
 
 func (h *historyHandlers) getHistory(c fiber.Ctx) error {
-	id := c.Params("subordinateID")
+	id := pathParam(c, "subordinateID")
 
 	info, err := h.subordinates.GetByDBID(id)
 	if err != nil {
