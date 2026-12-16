@@ -75,8 +75,7 @@ func handleSubordinateListing(
 		ctx.Status(fiber.StatusBadRequest)
 		return ctx.JSON(oidfed.ErrorInvalidRequest("could not parse request parameters: " + err.Error()))
 	}
-	// FormValue reads the query and, for an authenticated POST, the form body.
-	if ctx.FormValue("intermediate") != "" {
+	if req.Intermediate {
 		ctx.Status(fiber.StatusBadRequest)
 		return ctx.JSON(oidfed.ErrorUnsupportedParameter("parameter 'intermediate' is not supported"))
 	}
