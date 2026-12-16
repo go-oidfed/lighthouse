@@ -2,6 +2,19 @@
 
 ### Bugfixes
 
+- **Federation endpoint `private_key_jwt` authentication now enforces stricter
+  client assertion checks.** A client assertion is accepted only when its `aud`
+  claim contains exactly the endpoint's entity ID, its lifetime (`exp - iat`)
+  is at most 5 minutes, and its `jti` claim is at most 255 characters. The
+  assertion's JTI is recorded atomically and authentication fails closed when
+  the JTI cannot be recorded, preventing concurrent or repeated use of the same
+  assertion.
+- **Cache-based JTI replay prevention remains effective when the shared cache
+  cannot retain entries long enough.** When
+  `storage.endpoint_auth.jti_backend` is `cache` and either caching is disabled
+  or `cache.max_lifetime` is shorter than 6 minutes (the assertion lifetime
+  plus the clock-skew buffer), LightHouse logs a warning at startup and uses a
+  dedicated in-memory JTI cache that retains entries for 6 minutes.
 - **Admin API trust mark writes now take effect immediately on the trust mark
   endpoint.** The endpoint's eligibility and issued-trust-mark caches were only
   ever dropped on TTL expiry, so a subject blocked (or a spec edited) through
