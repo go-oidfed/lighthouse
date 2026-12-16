@@ -60,10 +60,10 @@ func (fed *LightHouse) AddSubordinateListingEndpoint(
 }
 
 type SubordinateListingRequest struct {
-	EntityType    []string `json:"entity_type" query:"entity_type"`
-	Intermediate  bool     `json:"intermediate" query:"intermediate"`
-	TrustMarked   bool     `json:"trust_marked" query:"trust_marked"`
-	TrustMarkType string   `json:"trust_mark_type" query:"trust_mark_type"`
+	EntityType    []string `json:"entity_type" form:"entity_type" query:"entity_type"`
+	Intermediate  bool     `json:"intermediate" form:"intermediate" query:"intermediate"`
+	TrustMarked   bool     `json:"trust_marked" form:"trust_marked" query:"trust_marked"`
+	TrustMarkType string   `json:"trust_mark_type" form:"trust_mark_type" query:"trust_mark_type"`
 }
 
 func handleSubordinateListing(
@@ -75,7 +75,8 @@ func handleSubordinateListing(
 		ctx.Status(fiber.StatusBadRequest)
 		return ctx.JSON(oidfed.ErrorInvalidRequest("could not parse request parameters: " + err.Error()))
 	}
-	if ctx.Query("intermediate") != "" {
+	// FormValue reads the query and, for an authenticated POST, the form body.
+	if ctx.FormValue("intermediate") != "" {
 		ctx.Status(fiber.StatusBadRequest)
 		return ctx.JSON(oidfed.ErrorUnsupportedParameter("parameter 'intermediate' is not supported"))
 	}
