@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"sync"
 	"time"
 
 	"github.com/go-oidfed/lib/cache"
@@ -51,6 +52,35 @@ func (*JTICacheStorage) Store(jti string, expiresAt time.Time) error {
 		return errors.Wrap(err, "failed to store JTI in cache")
 	}
 	return nil
+}
+
+// jtiStoreMu makes StoreIfAbsent's check and store atomic. The cache
+// interface has no store-if-absent operation, so this only serializes
+// requests within one process: several instances sharing one Redis cache are
+// not serialized against each other (use the database JTI backend for that).
+var jtiStoreMu sync.Mutex
+
+// StoreIfAbsent marks a JTI as used with expiration if it is not marked yet
+// and reports whether it did. It is atomic within this process.
+func (*JTICacheStorage) StoreIfAbsent(jti string, expiresAt time.Time) (bool, error) {
+	key := jtiCacheKey(jti)
+	jtiStoreMu.Lock()
+	defer jtiStoreMu.Unlock()
+	var dummy bool
+	found, err := cache.Get(key, &dummy)
+	if err != nil {
+		return false, errors.Wrap(err, "failed to check JTI in cache")
+	}
+	if found {
+		return false, nil
+	}
+	// Keep the JTI a minute longer than the assertion is valid, and that
+	// minute also for one that is within the clock skew of its expiration.
+	ttl := max(time.Until(expiresAt), 0) + time.Minute
+	if err = cache.Set(key, true, ttl); err != nil {
+		return false, errors.Wrap(err, "failed to store JTI in cache")
+	}
+	return true, nil
 }
 
 // Cleanup is a no-op for cache backend since expiration is automatic

@@ -13,6 +13,10 @@ type JTIStorageBackend interface {
 	Exists(jti string) (bool, error)
 	// Store marks a JTI as used with expiration
 	Store(jti string, expiresAt time.Time) error
+	// StoreIfAbsent marks a JTI as used with expiration if it is not marked
+	// yet, as one atomic operation, and reports whether it did; false means
+	// the JTI was already used.
+	StoreIfAbsent(jti string, expiresAt time.Time) (bool, error)
 	// Cleanup removes expired JTIs (optional, for periodic cleanup)
 	Cleanup() error
 }

@@ -2,8 +2,9 @@ package middleware
 
 import (
 	"errors"
-	"slices"
+	"fmt"
 	"time"
+	"unicode/utf8"
 
 	oidfed "github.com/go-oidfed/lib"
 	"github.com/go-oidfed/lib/oidfedconst"
@@ -14,6 +15,15 @@ import (
 
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
+
+// maxAssertionLifetime caps a client assertion's lifetime (exp - iat). The
+// assertion's jti is kept for replay detection until exp; the cache JTI
+// backend cannot keep it longer than the cache's max_lifetime, and a long
+// lived assertion would stay usable after its jti is gone.
+const maxAssertionLifetime = 5 * time.Minute
+
+// maxJTILength is the size of the stored JTI column (model.JTIUsed).
+const maxJTILength = 255
 
 // TAResolver resolves trust anchor entity IDs to oidfed.TrustAnchors at
 // request time. This allows JWKS updates to propagate live without restarting
@@ -229,10 +239,11 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidRequest("missing 'aud' claim in client assertion")
 	}
 
-	// Validate audience matches this entity
-	audMatch := slices.Contains(aud, a.entityID)
-	if !audMatch {
-		return "", nil, ErrInvalidClient("client assertion audience does not match this entity")
+	// The audience must be this entity and nothing else: the endpoint MUST
+	// NOT accept JWTs containing audience values other than its Entity
+	// Identifier (OpenID Federation 1.1 Section 8.8).
+	if len(aud) != 1 || aud[0] != a.entityID {
+		return "", nil, ErrInvalidClient("client assertion audience must be exactly this entity's identifier")
 	}
 
 	iat, ok := token.IssuedAt()
@@ -257,13 +268,26 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidGrant("client assertion has expired")
 	}
 
+	// Together with the iat check above, this also keeps exp at most
+	// maxAssertionLifetime (plus the clock skew) ahead.
+	if exp.Sub(iat) > maxAssertionLifetime {
+		return "", nil, ErrInvalidGrant("client assertion lifetime (exp - iat) exceeds 5 minutes")
+	}
+
 	// Get jti from token claims using the proper jwx v4 API
 	jti, err := jwt.Get[string](token, "jti")
 	if err != nil || jti == "" {
 		return "", nil, ErrInvalidRequest("missing or invalid 'jti' claim in client assertion")
 	}
+	// A longer JTI cannot be stored by the database JTI backend.
+	if utf8.RuneCountInString(jti) > maxJTILength {
+		return "", nil, ErrInvalidRequest(
+			fmt.Sprintf("'jti' claim in client assertion is longer than %d characters", maxJTILength),
+		)
+	}
 
-	// Check for JTI replay
+	// Check for JTI replay early, before the trust chain resolution. This
+	// is only a shortcut: the JTI is recorded atomically below.
 	jtiExists, err := a.jtiStorage.Exists(jti)
 	if err != nil {
 		return "", nil, ErrServerError("server error during authentication")
@@ -286,10 +310,17 @@ func (a *PrivateKeyJWTAuth) validateAssertion(clientAssertion string) (
 		return "", nil, ErrInvalidClient("invalid client assertion signature")
 	}
 
-	// Store JTI to prevent replay
-	// Use the assertion expiration time
-	if err = a.jtiStorage.Store(jti, exp); err != nil {
+	// Record the JTI to prevent replay; the assertion stays valid until exp.
+	// The check and store are one atomic operation, so of two concurrent
+	// requests with the same assertion only one passes. If the JTI cannot be
+	// recorded the assertion could be replayed, so the request fails.
+	stored, err := a.jtiStorage.StoreIfAbsent(jti, exp)
+	if err != nil {
 		a.logger.Error().Err(err).Str("jti", jti).Msg("failed to store JTI")
+		return "", nil, ErrServerError("server error during authentication")
+	}
+	if !stored {
+		return "", nil, ErrInvalidGrant("client assertion JTI has already been used (replay attack prevented)")
 	}
 
 	return iss, clientEntityStmt, nil

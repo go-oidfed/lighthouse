@@ -32,28 +32,32 @@ func (s *JTIDBStorage) Exists(jti string) (bool, error) {
 
 // Store marks a JTI as used with expiration
 func (s *JTIDBStorage) Store(jti string, expiresAt time.Time) error {
+	// A JTI that is already stored is not an error here.
+	_, err := s.StoreIfAbsent(jti, expiresAt)
+	return err
+}
+
+// StoreIfAbsent marks a JTI as used with expiration if it is not marked yet
+// and reports whether it did. The JTI is the primary key, so the insert is
+// the atomic check: a duplicate key means the JTI was already used.
+func (s *JTIDBStorage) StoreIfAbsent(jti string, expiresAt time.Time) (bool, error) {
 	jtiUsed := model.JTIUsed{
 		JTI:       jti,
 		ExpiresAt: expiresAt,
 		CreatedAt: time.Now(),
 	}
-
-	// Use Create to insert the JTI
-	// Ignore duplicate key errors (replay attempts will be caught by Exists check before Store)
-	err := s.db.Create(&jtiUsed).Error
-	if err != nil {
+	if err := s.db.Create(&jtiUsed).Error; err != nil {
 		// Check if it's a duplicate key error (already exists)
 		// Handle different database error formats
 		errStr := err.Error()
 		if strings.Contains(errStr, "duplicate key") ||
 			strings.Contains(errStr, "UNIQUE constraint failed") ||
 			strings.Contains(errStr, "Duplicate entry") {
-			// This shouldn't happen if Exists is called before Store, but handle gracefully
-			return nil
+			return false, nil
 		}
-		return errors.Wrap(err, "failed to store JTI in database")
+		return false, errors.Wrap(err, "failed to store JTI in database")
 	}
-	return nil
+	return true, nil
 }
 
 // Cleanup removes expired JTIs from the database
