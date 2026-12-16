@@ -1,3 +1,4 @@
+## LightHouse 0.30.0
 
 ### Features
 
@@ -59,7 +60,7 @@
   endpoint, or `interval_seconds: 0`) logs a start-up warning — the cache
   stays empty and requests fall back to live resolution.
 
-### Bug Fixes
+### Bugfixes
 
 - **Audit-log snapshots no longer expose GORM-managed timestamps, and
   no-op mutations are not recorded.** `data_before`/`data_after` on
@@ -68,13 +69,11 @@
   effective no-op — a PATCH/PUT that writes the same state, where GORM only
   bumped `updated_at`) produces no audit entry at all. Creates, deletes, and
   genuine changes are still logged.
-
 - **Trust mark types with no linked issuers are now published as issuable by
   all entities.** The Entity Configuration's `trust_mark_issuers` now emits
   `"*"` for a type that has no authorized issuers (previously the type was
   omitted entirely, silently restricting issuance). Types with explicit
   issuers still list their entity IDs.
-
 - **Trust mark owner creation now requires a JWKS.** Creating an owner
   through the admin API (`POST /trust-marks/owners`, v1
   `POST /trust-mark-types/{id}/owner`, or an inline `trust_mark_owner` on
@@ -84,7 +83,6 @@
   exists" on SQLite). The `owner_id` link branch of the v1 type-scoped route
   still works without a JWKS, and `lhsetup`/config migration are unaffected
   (they write storage directly).
-
 - **Admin token and user grants are capped to the grantor's own privileges.**
   In the v2 admin API, a principal may no longer create a service token
   (`POST /api/admin/v2/tokens/`) or a user (`POST /api/admin/v2/users/`,
@@ -95,8 +93,6 @@
   `users` grant sees only its own tokens, a caller with a `users` grant sees
   tokens capped to its own level, and user reads are level-capped the same
   way. Full admins (no explicit grants) keep the legacy behavior unchanged.
-
-## LightHouse 0.30.0
 
 ### Deprecated
 
