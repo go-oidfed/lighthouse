@@ -166,6 +166,7 @@ func Load(filename string) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	lighthouse.SetLegacyCompositeWireFormat(c.Signing.LegacyCompositeWireFormat)
 	return nil
 }
 

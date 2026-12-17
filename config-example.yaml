@@ -54,6 +54,11 @@ signing:
   
   # Automatically generate signing keys if none exist
   auto_generate_keys: true
+
+  # TEMPORARY: also verify composite (PQC-hybrid) signatures produced by
+  # go-oidfed/lib < 0.16.0 (legacy base64url(M') wire format). Signing always
+  # uses the current format. This option will be removed in a future release.
+  # legacy_composite_wire_format: false
   
   # Filesystem KMS configuration
   filesystem:

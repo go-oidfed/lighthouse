@@ -94,7 +94,29 @@
   tokens capped to its own level, and user reads are level-capped the same
   way. Full admins (no explicit grants) keep the legacy behavior unchanged.
 
+### Breaking Changes
+
+- **Composite (PQC-hybrid) signatures now follow**
+  `draft-ietf-jose-pq-composite-sigs-07` / RFC 10073, and `ML-DSA-65-Ed25519`
+  and `ML-DSA-87-Ed448` are no longer supported. Signatures produced by older
+  releases no longer verify by default, and new signatures do not verify under
+  older library versions; re-sign issued artifacts while older tokens remain in
+  circulation. Existing composite private keys still load and are written in
+  the draft-07 format on the next export. `ML-DSA-65-ES384` was added.
+- **Composite private keys stored in the legacy encoding are migrated
+  automatically.** The legacy raw-scalar ECDSA key encoding is rewritten to the
+  draft-07 encoding on first load from the filesystem or database KMS,
+  including a single `filesystem.key_file`. No manual key migration is
+  required.
+
 ### Deprecated
+
+- **Temporary legacy composite signature verification.** The new
+  `signing.legacy_composite_wire_format` option
+  (`LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT`, default `false`) also verifies
+  composite-signed tokens produced before the draft-07 wire-format change. It
+  affects verification only; signing always uses the current format. This
+  option will be removed in a future release; see `docs/migration/0.30.md`.
 
 - **The v1 admin API** (`/api/v1/admin`) is deprecated and will be removed in
   a future release; configure `admin.versions: ["v2"]` and use v2. Migrate
@@ -116,6 +138,14 @@
 - **Issued trust mark instances list** backed by
   `IssuedTrustMarkInstanceStore.List` (query-time state derivation, no stored
   state column).
+- Dependency bumps:
+  - `github.com/go-oidfed/lib` 0.15.0 -> 0.16.0
+  - `github.com/lestrrat-go/jwx/v4` 4.7.0 -> 4.7.2
+  - `github.com/jwx-go/compsig/v4` 4.0.6 -> 4.1.0
+  - `github.com/lestrrat-go/dsig` 1.4.0 -> 1.5.0
+  - `github.com/coreos/go-oidc/v3` 3.21.0 -> 3.22.0
+  - `github.com/go-jose/go-jose/v4` 4.1.7 -> 4.1.8
+  - `github.com/lithammer/fuzzysearch` 1.1.8 -> 1.1.9
 
 ## LightHouse 0.24.1
 

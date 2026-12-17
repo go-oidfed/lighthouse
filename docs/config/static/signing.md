@@ -89,6 +89,32 @@ When set to `false`, LightHouse will exit with an error if the required private 
             key_dir: /path/to/keys
     ```
 
+## `legacy_composite_wire_format`
+<span class="badge badge-purple" title="Value Type">boolean</span>
+<span class="badge badge-blue" title="Default Value">false</span>
+<span class="badge badge-green" title="If this option is required or optional">temporary compatibility option</span>
+<span class="badge badge-cyan" title="Environment Variable">`LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT`</span>
+
+!!! warning "Temporary compatibility option"
+
+    This option will be removed in a future release. Enable it only while old
+    composite-signed tokens are still in circulation.
+
+When set to `true`, LightHouse also verifies composite (PQC-hybrid) signature
+tokens produced by `go-oidfed/lib` < 0.16.0, which signed `base64url(M')`
+instead of the current draft-07 raw `M'`. Signing always uses the current
+format; new signatures never use the legacy wire format. A signature that
+fails the current format check is retried against the legacy format, so
+verification remains strict for all other signature algorithms.
+
+```yaml
+signing:
+    kms: filesystem
+    legacy_composite_wire_format: true
+    filesystem:
+        key_dir: /var/lib/lighthouse/keys
+```
+
 ## `filesystem`
 <span class="badge badge-purple" title="Value Type">object / mapping</span>
 <span class="badge badge-orange" title="If this option is required or optional">required when kms=filesystem or pk_backend=filesystem</span>

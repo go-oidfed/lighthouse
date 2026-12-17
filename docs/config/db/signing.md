@@ -48,8 +48,8 @@ Trust Marks.
 
 **Composite (PQC-hybrid) signatures**
 
-- `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-87-ES384` (ML-DSA + ECDSA)
-- `ML-DSA-44-Ed25519`, `ML-DSA-65-Ed25519`, `ML-DSA-87-Ed448` (ML-DSA + EdDSA)
+- `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384` (ML-DSA + ECDSA)
+- `ML-DSA-44-Ed25519` (ML-DSA + Ed25519)
 
 ### Management
 
