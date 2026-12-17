@@ -101,10 +101,27 @@ const (
 	TrustMarkStatusInvalid TrustMarkInstanceStatus = "invalid"
 )
 
+// TrustMarkInstanceQuery parameterizes IssuedTrustMarkInstanceStore.List.
+type TrustMarkInstanceQuery struct {
+	// TrustMarkType, when non-empty, filters to instances of this type.
+	TrustMarkType string
+	// Subject, when non-empty, filters to instances issued to this entity.
+	Subject string
+	// State filters by derived validity ("" = any, or one of the
+	// TrustMarkStatus* constants). It is evaluated at query time.
+	State TrustMarkInstanceStatus
+	// Limit caps the page size; Offset skips rows (0 == first page).
+	Limit  int
+	Offset int
+}
+
 // IssuedTrustMarkInstanceStore provides operations for tracking issued trust mark instances
 type IssuedTrustMarkInstanceStore interface {
 	// Create records a new issued trust mark instance
 	Create(instance *IssuedTrustMarkInstance) error
+	// List returns the matching instances newest first (created_at DESC, jti)
+	// plus the total number of matches (before limit/offset).
+	List(query TrustMarkInstanceQuery) ([]IssuedTrustMarkInstance, int, error)
 	// GetByJTI retrieves an instance by its JTI (JWT ID)
 	GetByJTI(jti string) (*IssuedTrustMarkInstance, error)
 	// Revoke marks a trust mark instance as revoked
@@ -146,6 +163,10 @@ type TrustMarkSpecStore interface {
 	UpdateSubject(specIdent, subjectIdent string, subject *AddTrustMarkSubject) (*TrustMarkSubject, error)
 	DeleteSubject(specIdent, subjectIdent string) error
 	ChangeSubjectStatus(specIdent, subjectIdent string, status Status) (*TrustMarkSubject, error)
+	// TransitionSubjectStatus sets a subject's status to "to" only if it is
+	// currently "from" (atomic conditional UPDATE) and reports whether it
+	// changed. An unknown subject reports false, nil.
+	TransitionSubjectStatus(specIdent, subjectIdent string, from, to Status) (bool, error)
 }
 
 // AddTrustMarkSpec represents the payload for creating or updating a TrustMarkSpec.
@@ -167,4 +188,8 @@ type AddTrustMarkSubject struct {
 	Status           Status         `json:"status"`
 	Description      string         `json:"description,omitempty"`
 	AdditionalClaims map[string]any `json:"additional_claims,omitempty"`
+	// ExpectedStatus is a request-only compare-and-swap guard: when set, the
+	// write only applies if the subject is currently in this status (else
+	// StatusConflictError). Ignored on create.
+	ExpectedStatus *Status `json:"expected_status,omitempty"`
 }

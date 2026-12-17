@@ -165,13 +165,17 @@ func initLighthouse(c *config.Config, backs model.Backends, statsConfig stats.Co
 		c.Signing.SigningConf,
 		backs,
 		lighthouse.AdminAPIOptions{
-			Enabled:      c.API.Admin.Enabled,
-			UsersEnabled: c.API.Admin.UsersEnabled,
-			Port:         c.API.Admin.Port,
-			ActorHeader:  c.API.Admin.ActorHeader,
-			ActorSource:  c.API.Admin.ActorSource,
-			CORS:         c.API.Admin.CORS,
-			TLS:          c.API.Admin.TLS,
+			Enabled:                      c.API.Admin.Enabled,
+			UsersEnabled:                 c.API.Admin.UsersEnabled,
+			Versions:                     c.API.Admin.Versions,
+			Port:                         c.API.Admin.Port,
+			ActorHeader:                  c.API.Admin.ActorHeader,
+			ActorSource:                  c.API.Admin.ActorSource,
+			CORS:                         c.API.Admin.CORS,
+			TLS:                          c.API.Admin.TLS,
+			SessionTTL:                   c.API.Admin.SessionTTL,
+			StatsDetailedRetentionDays:   c.Stats.Retention.DetailedDays,
+			StatsAggregatedRetentionDays: c.Stats.Retention.AggregatedDays,
 		},
 		statsConfig,
 	)
@@ -243,7 +247,7 @@ func startSubordinateJWKSRefresher(lh *lighthouse.LightHouse, backs *model.Backe
 		log.Debug().Msg("Subordinate storage not available; skipping subordinate JWKS refresher")
 		return nil
 	}
-	refresher, err := lighthouse.SetupSubordinateJWKSRefresher(backs.Subordinates, backs.SubordinateEvents)
+	refresher, err := lighthouse.SetupSubordinateJWKSRefresher(backs.Subordinates, backs.AuditLog, backs.SubordinateEvents)
 	if err != nil {
 		return errors.Wrap(err, "failed to start subordinate JWKS refresher")
 	}

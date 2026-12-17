@@ -143,6 +143,7 @@ func (fed *LightHouse) AddEnrollRequestEndpoint(
 			}
 		}
 		if enrolled {
+			fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeJoinRequested, req.EntityTypes, "requested to join")
 			fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
 		}
 		ctx.Status(fiber.StatusAccepted)

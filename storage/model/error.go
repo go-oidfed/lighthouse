@@ -35,3 +35,13 @@ func (e ValidationError) Error() string { return string(e) }
 func ValidationErrorFmt(format string, params ...any) ValidationError {
 	return ValidationError(fmt.Sprintf(format, params...))
 }
+
+// StatusConflictError signals a compare-and-swap mismatch: an operation
+// required a resource to be in an expected status but it was not.
+type StatusConflictError string
+
+func (e StatusConflictError) Error() string { return string(e) }
+
+func StatusConflictErrorFmt(format string, params ...any) StatusConflictError {
+	return StatusConflictError(fmt.Sprintf(format, params...))
+}

@@ -3,7 +3,6 @@ package stats
 import (
 	"encoding/json"
 	"errors"
-	"hash/fnv"
 	"strings"
 	"time"
 
@@ -162,11 +161,9 @@ func captureQueryParams(c fiber.Ctx) map[string]string {
 	return params
 }
 
-// hashString computes a FNV-1a hash of a string for efficient grouping.
+// hashString computes an FNV-1a hash of a string for efficient grouping.
 func hashString(s string) uint32 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(s))
-	return h.Sum32()
+	return HashUserAgent(s)
 }
 
 // categorizeError converts an error to an error type string.

@@ -27,6 +27,7 @@ var models = []any{
 	&model.ExtendedSubordinateInfo{},
 	&model.SubordinateEntityType{},
 	&model.SubordinateEvent{},
+	&model.AdminEvent{},
 	&model.JWKS{},
 	&model.KeyValue{},
 	&model.PolicyOperator{},
@@ -42,10 +43,12 @@ var models = []any{
 	&model.SubordinateAdditionalClaim{},
 	&model.EntityConfigurationAdditionalClaim{},
 	&model.User{},
+	&model.Token{},
 	&model.JTIUsed{},
 	&model.TrustAnchor{},
 	&model.FederationEndpoint{},
 	&model.FederationEndpointAuthTA{},
+	&model.ResolveResponse{},
 }
 
 // statsModels contains models for the stats feature.
@@ -80,6 +83,9 @@ func NewStorage(config Config) (*Storage, error) {
 	// Drop the stale FK constraint on issued_trust_mark_instances.trust_mark_subject_id
 	// if it exists. AutoMigrate above never removes existing constraints, and this
 	// one breaks issuance for subjects that were not pre-registered.
+	if err = migrateAuditLogEntityIDs(db); err != nil {
+		return nil, err
+	}
 	if err = migrateIssuedTrustMarkInstanceSubject(db); err != nil {
 		return nil, err
 	}
@@ -120,6 +126,16 @@ func (s *Storage) SubordinateStorage() *SubordinateStorage {
 	return &SubordinateStorage{db: s.db}
 }
 
+// SubordinateEventsStorage returns a SubordinateEventsStorage
+func (s *Storage) SubordinateEventsStorage() *SubordinateEventsStorage {
+	return NewSubordinateEventsStorage(s.db)
+}
+
+// AuditLogStorage returns an AuditLogStorage backed by the connected DB.
+func (s *Storage) AuditLogStorage() *AuditLogStorage {
+	return NewAuditLogStorage(s.db)
+}
+
 // TrustMarkedEntitiesStorage returns a TrustMarkedEntitiesStorage
 func (s *Storage) TrustMarkedEntitiesStorage() *TrustMarkedEntitiesStorage {
 	return &TrustMarkedEntitiesStorage{db: s.db}
@@ -143,11 +159,6 @@ func (s *Storage) TrustMarkOwnersStorage() *TrustMarkOwnersStorage {
 // TrustMarkIssuersStorage returns a TrustMarkIssuersStorage
 func (s *Storage) TrustMarkIssuersStorage() *TrustMarkIssuersStorage {
 	return &TrustMarkIssuersStorage{db: s.db}
-}
-
-// SubordinateEventsStorage returns a SubordinateEventsStorage
-func (s *Storage) SubordinateEventsStorage() *SubordinateEventsStorage {
-	return NewSubordinateEventsStorage(s.db)
 }
 
 // DBPublicKeyStorage returns a DBPublicKeyStorage
@@ -306,12 +317,12 @@ func (s *TrustMarkTypesStorage) findTypeByIdent(ident string) (*model.TrustMarkT
 	var item model.TrustMarkType
 	// Try numeric ID
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
-		if tx := s.db.First(&item, uint(id)); tx.Error == nil {
+		if tx := s.db.Preload("Issuers").Preload("Owner").First(&item, uint(id)); tx.Error == nil {
 			return &item, nil
 		}
 	}
 	// Fallback to trust_mark_type match
-	if err := s.db.Where("trust_mark_type = ?", ident).First(&item).Error; err != nil {
+	if err := s.db.Preload("Issuers").Preload("Owner").Where("trust_mark_type = ?", ident).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, model.NotFoundError("trust mark type not found")
 		}
@@ -322,7 +333,7 @@ func (s *TrustMarkTypesStorage) findTypeByIdent(ident string) (*model.TrustMarkT
 
 func (s *TrustMarkTypesStorage) List() ([]model.TrustMarkType, error) {
 	var items []model.TrustMarkType
-	if err := s.db.Find(&items).Error; err != nil {
+	if err := s.db.Preload("Issuers").Preload("Owner").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_types: list failed")
 	}
 	return items, nil
@@ -386,6 +397,39 @@ func (s *TrustMarkTypesStorage) Update(ident string, req model.AddTrustMarkType)
 	return item, nil
 }
 
+// Patch partially updates a TrustMarkType (merge-patch). It persists the
+// scalar fields in req; relations (owner, issuers) are managed by the handler
+// via UpdateOwner/CreateOwner and SetIssuers as in the PUT path.
+func (s *TrustMarkTypesStorage) Patch(ident string, req model.PatchTrustMarkType) (*model.TrustMarkType, error) {
+	item, err := s.findTypeByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	// Scoped update of exactly the fields the caller changed. Using gorm Save
+	// on the fully-preloaded item makes it run an upsert including the Owner
+	// (has-one) and Issuers (many2many) associations, which can re-INSERT the
+	// trust_mark_type row and trip the unique index even for a description-only
+	// patch; Updates(map) touches only the provided columns.
+	updates := map[string]any{}
+	if req.Description != nil {
+		item.Description = *req.Description
+		updates["description"] = *req.Description
+	}
+	if req.TrustMarkType != nil {
+		item.TrustMarkType = *req.TrustMarkType
+		updates["trust_mark_type"] = *req.TrustMarkType
+	}
+	if len(updates) > 0 {
+		if err = s.db.Model(item).Updates(updates).Error; err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, model.AlreadyExistsError("trust mark type already exists")
+			}
+			return nil, errors.Wrap(err, "trust_mark_types: patch failed")
+		}
+	}
+	return item, nil
+}
+
 func (s *TrustMarkTypesStorage) Delete(ident string) error {
 	item, err := s.findTypeByIdent(ident)
 	if err != nil {
@@ -435,6 +479,13 @@ func (s *TrustMarkTypesStorage) IssuersByType() (oidfed.AllowedTrustMarkIssuers,
 	}
 	out := make(oidfed.AllowedTrustMarkIssuers)
 	for _, t := range types {
+		// A type with no linked issuers is issuable by all entities; that is
+		// signalled to the federation with the "*" wildcard in the Entity
+		// Configuration's trust_mark_issuers.
+		if len(t.Issuers) == 0 {
+			out[t.TrustMarkType] = []string{"*"}
+			continue
+		}
 		for _, iss := range t.Issuers {
 			out[t.TrustMarkType] = append(out[t.TrustMarkType], iss.Issuer)
 		}
@@ -458,26 +509,34 @@ func (s *TrustMarkTypesStorage) ListIssuers(ident string) ([]model.TrustMarkIssu
 func (s *TrustMarkTypesStorage) SetIssuers(ident string, in []model.AddTrustMarkIssuer) (
 	[]model.TrustMarkIssuer, error,
 ) {
-	item, err := s.findTypeByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findTypeByIdent(ident)
+			if err != nil {
+				return err
+			}
+			// Resolve all issuers
+			issuers := make([]model.TrustMarkIssuer, 0, len(in))
+			for _, iss := range in {
+				issuerID, err := s.resolveIssuerID(tx, iss)
+				if err != nil {
+					return err
+				}
+				var issuer model.TrustMarkIssuer
+				if err = tx.First(&issuer, issuerID).Error; err != nil {
+					return errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
+				}
+				issuers = append(issuers, issuer)
+			}
+			// Replace association
+			if err = tx.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Replace(issuers); err != nil {
+				return errors.Wrap(err, "trust_mark_types: set issuers failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	// Resolve all issuers
-	issuers := make([]model.TrustMarkIssuer, 0, len(in))
-	for _, iss := range in {
-		issuerID, err := s.resolveIssuerID(iss)
-		if err != nil {
-			return nil, err
-		}
-		var issuer model.TrustMarkIssuer
-		if err = s.db.First(&issuer, issuerID).Error; err != nil {
-			return nil, errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
-		}
-		issuers = append(issuers, issuer)
-	}
-	// Replace association
-	if err = s.db.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Replace(issuers); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_types: set issuers failed")
 	}
 	return s.ListIssuers(ident)
 }
@@ -485,44 +544,61 @@ func (s *TrustMarkTypesStorage) SetIssuers(ident string, in []model.AddTrustMark
 func (s *TrustMarkTypesStorage) AddIssuer(ident string, issuer model.AddTrustMarkIssuer) (
 	[]model.TrustMarkIssuer, error,
 ) {
-	item, err := s.findTypeByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findTypeByIdent(ident)
+			if err != nil {
+				return err
+			}
+			issuerID, err := s.resolveIssuerID(tx, issuer)
+			if err != nil {
+				return err
+			}
+			var issuerRow model.TrustMarkIssuer
+			if err = tx.First(&issuerRow, issuerID).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
+			}
+			if err = tx.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Append(&issuerRow); err != nil {
+				return errors.Wrap(err, "trust_mark_types: add issuer failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	issuerID, err := s.resolveIssuerID(issuer)
-	if err != nil {
-		return nil, err
-	}
-	var issuerRow model.TrustMarkIssuer
-	if err = s.db.First(&issuerRow, issuerID).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
-	}
-	if err = s.db.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Append(&issuerRow); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_types: add issuer failed")
 	}
 	return s.ListIssuers(ident)
 }
 
 func (s *TrustMarkTypesStorage) DeleteIssuerByID(ident string, issuerID uint) ([]model.TrustMarkIssuer, error) {
-	item, err := s.findTypeByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findTypeByIdent(ident)
+			if err != nil {
+				return err
+			}
+			var issuerRow model.TrustMarkIssuer
+			if err = tx.First(&issuerRow, issuerID).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
+			}
+			if err = tx.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Delete(&issuerRow); err != nil {
+				return errors.Wrap(err, "trust_mark_types: delete issuer failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	var issuerRow model.TrustMarkIssuer
-	if err = s.db.First(&issuerRow, issuerID).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_types: resolve issuer row failed")
-	}
-	if err = s.db.Model(&model.TrustMarkType{ID: item.ID}).Association("Issuers").Delete(&issuerRow); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_types: delete issuer failed")
 	}
 	return s.ListIssuers(ident)
 }
 
-// resolveIssuerID finds or creates a global issuer based on the request
-func (s *TrustMarkTypesStorage) resolveIssuerID(req model.AddTrustMarkIssuer) (uint, error) {
+// resolveIssuerID finds or creates a global issuer based on the request.
+// All statements run on db so callers can share their transaction handle.
+func (s *TrustMarkTypesStorage) resolveIssuerID(db *gorm.DB, req model.AddTrustMarkIssuer) (uint, error) {
 	if req.IssuerID != nil {
 		var issuer model.TrustMarkIssuer
-		if err := s.db.First(&issuer, *req.IssuerID).Error; err != nil {
+		if err := db.First(&issuer, *req.IssuerID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return 0, model.NotFoundError("issuer not found")
 			}
@@ -534,7 +610,7 @@ func (s *TrustMarkTypesStorage) resolveIssuerID(req model.AddTrustMarkIssuer) (u
 		return 0, model.NotFoundError("issuer not specified")
 	}
 	var existing model.TrustMarkIssuer
-	if err := s.db.Where("issuer = ?", req.Issuer).First(&existing).Error; err == nil {
+	if err := db.Where("issuer = ?", req.Issuer).First(&existing).Error; err == nil {
 		return existing.ID, nil
 	}
 	// Create new
@@ -542,9 +618,9 @@ func (s *TrustMarkTypesStorage) resolveIssuerID(req model.AddTrustMarkIssuer) (u
 		Issuer:      req.Issuer,
 		Description: req.Description,
 	}
-	if err := s.db.Create(newIss).Error; err != nil {
+	if err := db.Create(newIss).Error; err != nil {
 		if isUniqueConstraintError(err) {
-			if er2 := s.db.Where("issuer = ?", req.Issuer).First(&existing).Error; er2 == nil {
+			if er2 := db.Where("issuer = ?", req.Issuer).First(&existing).Error; er2 == nil {
 				return existing.ID, nil
 			}
 		}
@@ -713,6 +789,11 @@ func (s *TrustMarkOwnersStorage) List() ([]model.TrustMarkOwner, error) {
 	if err := s.db.Preload("JWKS").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_owners: list failed")
 	}
+	for i := range items {
+		if err := s.loadOwnerTypes(&items[i]); err != nil {
+			return nil, err
+		}
+	}
 	return items, nil
 }
 
@@ -749,6 +830,9 @@ func (s *TrustMarkOwnersStorage) findByIdent(ident string) (*model.TrustMarkOwne
 	var item model.TrustMarkOwner
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
 		if tx := s.db.Preload("JWKS").First(&item, uint(id)); tx.Error == nil {
+			if err := s.loadOwnerTypes(&item); err != nil {
+				return nil, err
+			}
 			return &item, nil
 		}
 	}
@@ -758,7 +842,22 @@ func (s *TrustMarkOwnersStorage) findByIdent(ident string) (*model.TrustMarkOwne
 		}
 		return nil, errors.Wrap(err, "trust_mark_owners: get failed")
 	}
+	if err := s.loadOwnerTypes(&item); err != nil {
+		return nil, err
+	}
 	return &item, nil
+}
+
+// loadOwnerTypes loads the trust mark types an owner owns (TrustMarkType rows
+// with owner_id = item.ID) into the non-persisted Types field, so owner
+// responses carry trust_mark_types.
+func (s *TrustMarkOwnersStorage) loadOwnerTypes(item *model.TrustMarkOwner) error {
+	var types []model.TrustMarkType
+	if err := s.db.Where("owner_id = ?", item.ID).Find(&types).Error; err != nil {
+		return errors.Wrap(err, "trust_mark_owners: load types failed")
+	}
+	item.Types = types
+	return nil
 }
 
 func (s *TrustMarkOwnersStorage) Get(ident string) (*model.TrustMarkOwner, error) {
@@ -777,6 +876,48 @@ func (s *TrustMarkOwnersStorage) Update(ident string, req model.AddTrustMarkOwne
 			return nil, model.AlreadyExistsError("trust mark owner already exists")
 		}
 		return nil, errors.Wrap(err, "trust_mark_owners: update failed")
+	}
+	return item, nil
+}
+
+// Patch partially updates a TrustMarkOwner (merge-patch): only provided
+// fields change. Identity (entity_id) cannot be changed via PATCH.
+func (s *TrustMarkOwnersStorage) Patch(ident string, req model.PatchTrustMarkOwner) (*model.TrustMarkOwner, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if req.Description != nil {
+		item.Description = *req.Description
+	}
+	if req.JWKS != nil {
+		if req.JWKS.IsEmpty() {
+			// merge-patch null clears: delete the associated JWKS row and
+			// detach. The FK on owners.jwks_id is RESTRICT, so detach first
+			// (set NULL, not 0 — 0 would violate the FK).
+			if item.JWKSID != nil {
+				oldID := *item.JWKSID
+				item.JWKSID = nil
+				item.JWKS = model.JWKS{}
+				if err := s.db.Save(item).Error; err != nil {
+					return nil, errors.Wrap(err, "trust_mark_owners: detach jwks failed")
+				}
+				if err := s.db.Unscoped().Delete(&model.JWKS{}, oldID).Error; err != nil {
+					return nil, errors.Wrap(err, "trust_mark_owners: delete jwks failed")
+				}
+			}
+		} else {
+			item.JWKS = *req.JWKS
+		}
+	}
+	if req.EntityID != nil {
+		item.EntityID = *req.EntityID
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust mark owner already exists")
+		}
+		return nil, errors.Wrap(err, "trust_mark_owners: patch failed")
 	}
 	return item, nil
 }
@@ -807,58 +948,82 @@ func (s *TrustMarkOwnersStorage) Types(ident string) ([]uint, error) {
 }
 
 func (s *TrustMarkOwnersStorage) SetTypes(ident string, typeIdents []string) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			if err = tx.Model(&model.TrustMarkType{}).
+				Where("owner_id = ?", item.ID).
+				Update("owner_id", nil).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_owners: clear types failed")
+			}
+			for _, tid := range typeIdents {
+				var t model.TrustMarkType
+				// Resolve by numeric ID or trust_mark_type string
+				if id, er := strconv.ParseUint(tid, 10, 64); er == nil {
+					if err = tx.First(&t, uint(id)).Error; err != nil {
+						return errors.Wrap(err, "trust_mark_owners: resolve type id failed")
+					}
+				} else {
+					if err = tx.Where("trust_mark_type = ?", tid).First(&t).Error; err != nil {
+						return errors.Wrap(err, "trust_mark_owners: resolve type ident failed")
+					}
+				}
+				if err = tx.Model(&model.TrustMarkType{}).
+					Where("id = ?", t.ID).
+					Update("owner_id", item.ID).Error; err != nil {
+					return errors.Wrap(err, "trust_mark_owners: set type failed")
+				}
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	if err = s.db.Model(&model.TrustMarkType{}).
-		Where("owner_id = ?", item.ID).
-		Update("owner_id", nil).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_owners: clear types failed")
-	}
-	for _, ident := range typeIdents {
-		var t model.TrustMarkType
-		// Resolve by numeric ID or trust_mark_type string
-		if id, er := strconv.ParseUint(ident, 10, 64); er == nil {
-			if err = s.db.First(&t, uint(id)).Error; err != nil {
-				return nil, errors.Wrap(err, "trust_mark_owners: resolve type id failed")
-			}
-		} else {
-			if err = s.db.Where("trust_mark_type = ?", ident).First(&t).Error; err != nil {
-				return nil, errors.Wrap(err, "trust_mark_owners: resolve type ident failed")
-			}
-		}
-		if err = s.db.Model(&model.TrustMarkType{}).
-			Where("id = ?", t.ID).
-			Update("owner_id", item.ID).Error; err != nil {
-			return nil, errors.Wrap(err, "trust_mark_owners: set type failed")
-		}
 	}
 	return s.Types(ident)
 }
 
 func (s *TrustMarkOwnersStorage) AddType(ident string, typeID uint) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			if err = tx.Model(&model.TrustMarkType{}).
+				Where("id = ?", typeID).
+				Update("owner_id", item.ID).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_owners: add type failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	if err = s.db.Model(&model.TrustMarkType{}).
-		Where("id = ?", typeID).
-		Update("owner_id", item.ID).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_owners: add type failed")
 	}
 	return s.Types(ident)
 }
 
 func (s *TrustMarkOwnersStorage) DeleteType(ident string, typeID uint) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			if err = tx.Model(&model.TrustMarkType{}).
+				Where("id = ? AND owner_id = ?", typeID, item.ID).
+				Update("owner_id", nil).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_owners: delete type failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	if err = s.db.Model(&model.TrustMarkType{}).
-		Where("id = ? AND owner_id = ?", typeID, item.ID).
-		Update("owner_id", nil).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_owners: delete type failed")
 	}
 	return s.Types(ident)
 }
@@ -870,7 +1035,7 @@ type TrustMarkIssuersStorage struct {
 
 func (s *TrustMarkIssuersStorage) List() ([]model.TrustMarkIssuer, error) {
 	var items []model.TrustMarkIssuer
-	if err := s.db.Find(&items).Error; err != nil {
+	if err := s.db.Preload("Types").Find(&items).Error; err != nil {
 		return nil, errors.Wrap(err, "trust_mark_issuers: list failed")
 	}
 	return items, nil
@@ -912,11 +1077,11 @@ func (s *TrustMarkIssuersStorage) Create(req model.AddTrustMarkIssuer) (*model.T
 func (s *TrustMarkIssuersStorage) findByIdent(ident string) (*model.TrustMarkIssuer, error) {
 	var item model.TrustMarkIssuer
 	if id, err := strconv.ParseUint(ident, 10, 64); err == nil {
-		if tx := s.db.First(&item, uint(id)); tx.Error == nil {
+		if tx := s.db.Preload("Types").First(&item, uint(id)); tx.Error == nil {
 			return &item, nil
 		}
 	}
-	if err := s.db.Where("issuer = ?", ident).First(&item).Error; err != nil {
+	if err := s.db.Preload("Types").Where("issuer = ?", ident).First(&item).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, model.NotFoundError("trust mark issuer not found")
 		}
@@ -944,6 +1109,28 @@ func (s *TrustMarkIssuersStorage) Update(ident string, req model.AddTrustMarkIss
 			return nil, model.AlreadyExistsError("trust mark issuer already exists")
 		}
 		return nil, errors.Wrap(err, "trust_mark_issuers: update failed")
+	}
+	return item, nil
+}
+
+// Patch partially updates a TrustMarkIssuer (merge-patch): only provided
+// fields change. Identity (issuer) cannot be changed via PATCH.
+func (s *TrustMarkIssuersStorage) Patch(ident string, req model.PatchTrustMarkIssuer) (*model.TrustMarkIssuer, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if req.Description != nil {
+		item.Description = *req.Description
+	}
+	if req.Issuer != nil {
+		item.Issuer = *req.Issuer
+	}
+	if err = s.db.Save(item).Error; err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, model.AlreadyExistsError("trust mark issuer already exists")
+		}
+		return nil, errors.Wrap(err, "trust_mark_issuers: patch failed")
 	}
 	return item, nil
 }
@@ -976,56 +1163,80 @@ func (s *TrustMarkIssuersStorage) Types(ident string) ([]uint, error) {
 }
 
 func (s *TrustMarkIssuersStorage) SetTypes(ident string, typeIdents []string) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			types := make([]model.TrustMarkType, 0, len(typeIdents))
+			for _, tid := range typeIdents {
+				var t model.TrustMarkType
+				if id, er := strconv.ParseUint(tid, 10, 64); er == nil {
+					if err = tx.First(&t, uint(id)).Error; err != nil {
+						return errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
+					}
+				} else {
+					if err = tx.Where("trust_mark_type = ?", tid).First(&t).Error; err != nil {
+						return errors.Wrap(err, "trust_mark_issuers: resolve type ident failed")
+					}
+				}
+				types = append(types, t)
+			}
+			if err = tx.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Replace(types); err != nil {
+				return errors.Wrap(err, "trust_mark_issuers: set type failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	types := make([]model.TrustMarkType, 0, len(typeIdents))
-	for _, ident := range typeIdents {
-		var t model.TrustMarkType
-		if id, er := strconv.ParseUint(ident, 10, 64); er == nil {
-			if err = s.db.First(&t, uint(id)).Error; err != nil {
-				return nil, errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
-			}
-		} else {
-			if err = s.db.Where("trust_mark_type = ?", ident).First(&t).Error; err != nil {
-				return nil, errors.Wrap(err, "trust_mark_issuers: resolve type ident failed")
-			}
-		}
-		types = append(types, t)
-	}
-	if err = s.db.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Replace(types); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_issuers: set type failed")
 	}
 	return s.Types(ident)
 }
 
 func (s *TrustMarkIssuersStorage) AddType(ident string, typeID uint) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			var t model.TrustMarkType
+			if err = tx.First(&t, typeID).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
+			}
+			if err = tx.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Append(&t); err != nil {
+				return errors.Wrap(err, "trust_mark_issuers: add type failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	var t model.TrustMarkType
-	if err = s.db.First(&t, typeID).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
-	}
-	if err = s.db.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Append(&t); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_issuers: add type failed")
 	}
 	return s.Types(ident)
 }
 
 func (s *TrustMarkIssuersStorage) DeleteType(ident string, typeID uint) ([]uint, error) {
-	item, err := s.findByIdent(ident)
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			item, err := s.findByIdent(ident)
+			if err != nil {
+				return err
+			}
+			var t model.TrustMarkType
+			if err = tx.First(&t, typeID).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
+			}
+			if err = tx.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Delete(&t); err != nil {
+				return errors.Wrap(err, "trust_mark_issuers: delete type failed")
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
-	}
-	var t model.TrustMarkType
-	if err = s.db.First(&t, typeID).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_issuers: resolve type id failed")
-	}
-	if err = s.db.Model(&model.TrustMarkIssuer{ID: item.ID}).Association("Types").Delete(&t); err != nil {
-		return nil, errors.Wrap(err, "trust_mark_issuers: delete type failed")
 	}
 	return s.Types(ident)
 }
@@ -1306,18 +1517,56 @@ func (s *TrustMarkSpecStorage) GetSubject(specIdent, subjectIdent string) (*mode
 	return s.findSubjectByIdent(specIdent, subjectIdent)
 }
 
-// UpdateSubject updates an existing TrustMarkSubject
+// UpdateSubject updates an existing TrustMarkSubject. When
+// subject.ExpectedStatus is set, the write is conditional (compare-and-swap):
+// the status is transitioned atomically (one conditional UPDATE) so two
+// concurrent transitions out of the same status cannot both succeed; a
+// mismatch returns a StatusConflictError and nothing is written, and an
+// expected_status equal to the new status is a check-only call that returns
+// the subject unchanged.
 func (s *TrustMarkSpecStorage) UpdateSubject(specIdent, subjectIdent string, subject *model.AddTrustMarkSubject) (*model.TrustMarkSubject, error) {
 	existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
 	if err != nil {
 		return nil, err
+	}
+	// Check-only (expected == new status): verify and write nothing.
+	if subject.ExpectedStatus != nil && *subject.ExpectedStatus == subject.Status {
+		if existing.Status != *subject.ExpectedStatus {
+			return nil, model.StatusConflictError(
+				"subject is not in the expected status " + subject.ExpectedStatus.String(),
+			)
+		}
+		return existing, nil
 	}
 	existing.EntityID = subject.EntityID
 	existing.Status = subject.Status
 	existing.Description = subject.Description
 	existing.AdditionalClaims = subject.AdditionalClaims
 
-	if err = s.db.Save(existing).Error; err != nil {
+	err = s.db.Transaction(
+		func(tx *gorm.DB) error {
+			if subject.ExpectedStatus != nil {
+				// Atomic gate: only write if the subject is still in the
+				// expected status. The conditional UPDATE takes the row lock so
+				// concurrent conditional writes serialize.
+				changed, err := s.transitionSubjectStatus(tx, existing.ID, *subject.ExpectedStatus, subject.Status)
+				if err != nil {
+					return err
+				}
+				if !changed {
+					return model.StatusConflictError(
+						"subject is not in the expected status " + subject.ExpectedStatus.String(),
+					)
+				}
+			}
+			return tx.Save(existing).Error
+		},
+	)
+	if err != nil {
+		var conflict model.StatusConflictError
+		if errors.As(err, &conflict) {
+			return nil, err
+		}
 		if isUniqueConstraintError(err) {
 			return nil, model.AlreadyExistsError("subject already exists for this trust mark spec")
 		}
@@ -1326,47 +1575,99 @@ func (s *TrustMarkSpecStorage) UpdateSubject(specIdent, subjectIdent string, sub
 	return existing, nil
 }
 
-// DeleteSubject deletes a TrustMarkSubject and revokes all associated trust mark instances.
-func (s *TrustMarkSpecStorage) DeleteSubject(specIdent, subjectIdent string) error {
+// transitionSubjectStatus sets the status of the subject row id to "to" only
+// if it is currently "from", in one conditional UPDATE on tx, and reports
+// whether a row changed.
+func (s *TrustMarkSpecStorage) transitionSubjectStatus(tx *gorm.DB, id uint, from, to model.Status) (bool, error) {
+	res := tx.Model(&model.TrustMarkSubject{}).
+		Where("id = ? AND status = ?", id, from).
+		Update("status", to)
+	if res.Error != nil {
+		return false, errors.Wrap(res.Error, "trust_mark_specs: transition subject status failed")
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// TransitionSubjectStatus sets a subject's status to "to" only if it is
+// currently "from" (atomic conditional UPDATE) and reports whether it changed.
+// Concurrent transitions out of the same status therefore cannot both
+// succeed. An unknown subject reports false, nil.
+func (s *TrustMarkSpecStorage) TransitionSubjectStatus(specIdent, subjectIdent string, from, to model.Status) (bool, error) {
 	existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
 	if err != nil {
-		return err
+		var notFound model.NotFoundError
+		if errors.As(err, &notFound) {
+			return false, nil
+		}
+		return false, err
 	}
+	return s.transitionSubjectStatus(s.db, existing.ID, from, to)
+}
 
-	// Revoke all issued trust mark instances for this subject before deletion
-	s.revokeInstancesForSubject(existing.ID, existing.EntityID, specIdent)
+// DeleteSubject deletes a TrustMarkSubject and revokes all associated trust mark
+// instances. The revocation and the delete run in a single DB transaction, so a
+// failed revoke rolls the delete back and never leaves revoked instances for a
+// subject that was not deleted.
+func (s *TrustMarkSpecStorage) DeleteSubject(specIdent, subjectIdent string) error {
+	return s.db.Transaction(
+		func(tx *gorm.DB) error {
+			existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
+			if err != nil {
+				return err
+			}
 
-	if err = s.db.Delete(existing).Error; err != nil {
-		return errors.Wrap(err, "trust_mark_specs: delete subject failed")
-	}
-	return nil
+			// Revoke all issued trust mark instances for this subject before deletion
+			if err := s.revokeInstancesForSubject(tx, existing.ID, existing.EntityID, specIdent); err != nil {
+				return err
+			}
+
+			if err = tx.Delete(existing).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_specs: delete subject failed")
+			}
+			return nil
+		},
+	)
 }
 
 // ChangeSubjectStatus changes the status of a TrustMarkSubject.
-// If the new status is blocked or inactive, all associated trust mark instances are revoked.
+// If the new status is blocked or inactive, all associated trust mark instances
+// are revoked. The save and the conditional revocation run in a single DB
+// transaction, so a failed revoke rolls the status change back.
 func (s *TrustMarkSpecStorage) ChangeSubjectStatus(specIdent, subjectIdent string, status model.Status) (*model.TrustMarkSubject, error) {
-	existing, err := s.findSubjectByIdent(specIdent, subjectIdent)
+	var existing *model.TrustMarkSubject
+	err := s.db.Transaction(
+		func(tx *gorm.DB) error {
+			var err error
+			existing, err = s.findSubjectByIdent(specIdent, subjectIdent)
+			if err != nil {
+				return err
+			}
+			existing.Status = status
+			if err = tx.Save(existing).Error; err != nil {
+				return errors.Wrap(err, "trust_mark_specs: change subject status failed")
+			}
+
+			// Revoke all issued trust mark instances if status is blocked or inactive
+			if status == model.StatusBlocked || status == model.StatusInactive {
+				if err := s.revokeInstancesForSubject(tx, existing.ID, existing.EntityID, specIdent); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
-	existing.Status = status
-	if err = s.db.Save(existing).Error; err != nil {
-		return nil, errors.Wrap(err, "trust_mark_specs: change subject status failed")
-	}
-
-	// Revoke all issued trust mark instances if status is blocked or inactive
-	if status == model.StatusBlocked || status == model.StatusInactive {
-		s.revokeInstancesForSubject(existing.ID, existing.EntityID, specIdent)
-	}
-
 	return existing, nil
 }
 
 // revokeInstancesForSubject revokes all issued trust mark instances for a subject.
 // This is called when a subject's status changes to blocked/inactive or when deleted.
-func (s *TrustMarkSpecStorage) revokeInstancesForSubject(subjectID uint, entityID, specIdent string) {
+// It runs on tx so the caller can roll the enclosing change back on failure.
+func (s *TrustMarkSpecStorage) revokeInstancesForSubject(tx *gorm.DB, subjectID uint, entityID, specIdent string) error {
 	now := int(time.Now().Unix())
-	result := s.db.Model(&model.IssuedTrustMarkInstance{}).
+	result := tx.Model(&model.IssuedTrustMarkInstance{}).
 		Where("trust_mark_subject_id = ? AND revoked = ?", subjectID, false).
 		Updates(map[string]any{
 			"revoked":    true,
@@ -1379,7 +1680,7 @@ func (s *TrustMarkSpecStorage) revokeInstancesForSubject(subjectID uint, entityI
 			Str("entity_id", entityID).
 			Str("spec_ident", specIdent).
 			Msg("failed to revoke trust mark instances for subject")
-		return
+		return errors.Wrap(result.Error, "trust_mark_specs: revoke instances failed")
 	}
 
 	if result.RowsAffected > 0 {
@@ -1390,4 +1691,5 @@ func (s *TrustMarkSpecStorage) revokeInstancesForSubject(subjectID uint, entityI
 			Int64("revoked_count", result.RowsAffected).
 			Msg("automatically revoked trust mark instances due to subject status change")
 	}
+	return nil
 }

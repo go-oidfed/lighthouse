@@ -57,7 +57,6 @@ Some endpoint types store additional configuration in a JSON `config` field.
     "enabled": false,
     "concurrency_limit": 64,
     "queue_size": 10000,
-    "response_storage_dir": "/var/lib/lighthouse/resolver",
     "response_storage_store_json": false,
     "response_storage_store_jwt": true
   }

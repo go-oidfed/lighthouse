@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/go-oidfed/lib/jwx"
@@ -141,4 +142,76 @@ func TestTrustMarkTypesStorage_CreateOwnerDuplicateEntityID(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.IsType(t, model.AlreadyExistsError(""), err)
+}
+
+// TestTrustMarkOwnersStorage_CreateWithoutJWKS guards against a regression
+// where creating an owner with no JWKS failed with a FOREIGN KEY constraint
+// violation (jwks_id was inserted as 0 instead of NULL) that was mislabelled
+// as AlreadyExistsError ("owner already exists").
+func TestTrustMarkOwnersStorage_CreateWithoutJWKS(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	owners := store.TrustMarkOwnersStorage()
+
+	created, err := owners.Create(model.AddTrustMarkOwner{EntityID: "https://no-jwks.example.org"})
+	require.NoError(t, err, "creating an owner without jwks must succeed")
+	require.Equal(t, "https://no-jwks.example.org", created.EntityID)
+	require.Nil(t, created.JWKSID, "no jwks should leave jwks_id NULL")
+
+	// A genuine duplicate entity_id must still report AlreadyExists.
+	_, err = owners.Create(model.AddTrustMarkOwner{EntityID: "https://no-jwks.example.org"})
+	require.Error(t, err)
+	require.IsType(t, model.AlreadyExistsError(""), err)
+}
+
+// TestTrustMarkOwnersStorage_PatchClearJWKS detaches a linked JWKS (jwks_id ->
+// NULL) and permanently deletes the JWKS row without a FK failure.
+func TestTrustMarkOwnersStorage_PatchClearJWKS(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	owners := store.TrustMarkOwnersStorage()
+
+	created, err := owners.Create(model.AddTrustMarkOwner{
+		EntityID: "https://clear-jwks.example.org",
+		JWKS:     testOwnerJWKS(t),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, created.JWKSID)
+
+	_, err = owners.Patch("https://clear-jwks.example.org", model.PatchTrustMarkOwner{
+		JWKS: &model.JWKS{},
+	})
+	require.NoError(t, err)
+
+	cleared, err := owners.Get("https://clear-jwks.example.org")
+	require.NoError(t, err)
+	require.Nil(t, cleared.JWKSID, "jwks:null must detach the JWKS")
+}
+
+// TestTrustMarkTypesStorage_IssuersByTypeWildcard verifies that a trust mark
+// type with no linked issuers is advertised as issuable by all entities
+// ("*"), while a type with linked issuers lists them explicitly.
+func TestTrustMarkTypesStorage_IssuersByTypeWildcard(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	typesStore := store.TrustMarkTypesStorage()
+	issuers := store.TrustMarkIssuersStorage()
+
+	// A type with no issuers -> wildcard.
+	openType, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "open"})
+	require.NoError(t, err)
+	_ = openType
+
+	// A type with a linked issuer -> explicit entity IDs.
+	restrictedType, err := typesStore.Create(model.AddTrustMarkType{TrustMarkType: "restricted"})
+	require.NoError(t, err)
+	_, err = issuers.Create(model.AddTrustMarkIssuer{Issuer: "https://iss.example.org"})
+	require.NoError(t, err)
+	_, err = typesStore.SetIssuers(
+		strconv.FormatUint(uint64(restrictedType.ID), 10),
+		[]model.AddTrustMarkIssuer{{Issuer: "https://iss.example.org"}},
+	)
+	require.NoError(t, err)
+
+	got, err := typesStore.IssuersByType()
+	require.NoError(t, err)
+	require.Equal(t, []string{"*"}, got["open"])
+	require.Equal(t, []string{"https://iss.example.org"}, got["restricted"])
 }

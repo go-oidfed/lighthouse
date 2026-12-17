@@ -60,10 +60,10 @@ func TestPercentEncodedIdentifiers(t *testing.T) {
 	anchors := storage.NewTrustAnchorStorage(st.DB())
 
 	app := fiber.New()
-	registerTrustMarkTypes(app, model.Backends{TrustMarkTypes: types})
-	registerTrustMarkIssuers(app, issuers, types)
-	registerAuthorityHints(app, hints, nil)
-	registerTrustAnchors(app, anchors, mockLighthouseController{})
+	registerTrustMarkTypes(app, model.Backends{TrustMarkTypes: types}, false)
+	registerTrustMarkIssuers(app, issuers, types, false)
+	registerAuthorityHints(app, "/entity-configuration/authority-hints", hints, nil, false)
+	registerTrustAnchors(app, anchors, mockLighthouseController{}, false)
 
 	if _, err := types.Create(model.AddTrustMarkType{TrustMarkType: id}); err != nil {
 		t.Fatal(err)

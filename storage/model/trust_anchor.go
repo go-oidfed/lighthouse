@@ -19,7 +19,7 @@ type TrustAnchor struct {
 	UpdatedAt        int            `json:"updated_at"`
 	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 	EntityID         string         `gorm:"size:512;uniqueIndex" json:"entity_id"`
-	JWKSID           *uint          `json:"jwks_id,omitempty"`
+	JWKSID           *uint          `json:"-"`
 	JWKS             JWKS           `json:"jwks"`
 	EnableJWKSUpdate bool           `json:"enable_jwks_update"`
 	KeyPollInterval  int64          `json:"key_poll_interval"` // seconds; 0 = derive from EC expiration
@@ -33,6 +33,16 @@ type AddTrustAnchor struct {
 	KeyPollInterval  int64  `json:"key_poll_interval"`
 }
 
+// PatchTrustAnchor is the merge-patch (RFC 7386) payload for a TrustAnchor.
+// `entity_id` was previously not changeable via PATCH (v1); on v2 it renames
+// the trust anchor.
+type PatchTrustAnchor struct {
+	EntityID         *string `json:"entity_id,omitempty"`
+	JWKS             *JWKS   `json:"jwks,omitempty"`
+	EnableJWKSUpdate *bool   `json:"enable_jwks_update,omitempty"`
+	KeyPollInterval  *int64  `json:"key_poll_interval,omitempty"`
+}
+
 // TrustAnchorStore is the storage interface for trust anchors
 type TrustAnchorStore interface {
 	List() ([]TrustAnchor, error)
@@ -41,6 +51,8 @@ type TrustAnchorStore interface {
 	Create(req AddTrustAnchor) (*TrustAnchor, error)
 	// Update updates a trust anchor resolved by numeric ID or entity_id.
 	Update(ident string, req AddTrustAnchor) (*TrustAnchor, error)
+	// Patch partially updates a trust anchor (only fields provided, RFC 7386 merge-patch).
+	Patch(ident string, req PatchTrustAnchor) (*TrustAnchor, error)
 	// Delete deletes a trust anchor resolved by numeric ID or entity_id.
 	Delete(ident string) error
 	// GetJWKS returns the stored JWKS for an entity, or nil if none stored.

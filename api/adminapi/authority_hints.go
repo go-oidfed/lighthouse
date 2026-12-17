@@ -15,8 +15,8 @@ import (
 // update, delete) so that outbound JWKS-sync hooks can be re-attached at
 // runtime; a non-nil error is logged but does not fail the already-persisted
 // request.
-func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, applyHook func() error) {
-	g := r.Group("/entity-configuration/authority-hints")
+func registerAuthorityHints(r fiber.Router, basePath string, store model.AuthorityHintsStore, applyHook func() error, legacy bool) {
+	g := r.Group(basePath)
 	withCacheWipe := g.Use(entityConfigurationCacheInvalidationMiddleware)
 
 	// validate checks an AddAuthorityHint body. entity_id is a required
@@ -62,6 +62,8 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			// A creation has no before state; the new resource is the after state.
+			SetAuditDataAfter(c, item)
 			reapplyAuthorizationHintsHook(applyHook, item.EntityID)
 			return c.Status(fiber.StatusCreated).JSON(item)
 		},
@@ -86,7 +88,9 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 			if err := validate(&req); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 			}
-			item, err := store.Update(pathParam(c, "authorityHintID"), req)
+			id := pathParam(c, "authorityHintID")
+			before, _ := store.Get(id)
+			item, err := store.Update(id, req)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -96,6 +100,8 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			SetAuditDataBefore(c, before)
+			SetAuditDataAfter(c, item)
 			reapplyAuthorizationHintsHook(applyHook, item.EntityID)
 			return c.JSON(item)
 		},
@@ -107,7 +113,14 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 			if err := c.Bind().Body(&patch); err != nil {
 				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
 			}
-			item, err := store.Patch(pathParam(c, "authorityHintID"), patch)
+			if legacy {
+				// entity_id rename is a v2-only extension; on v1 drop the field
+				// to keep the legacy PATCH contract unchanged.
+				delete(patch, "entity_id")
+			}
+			id := pathParam(c, "authorityHintID")
+			before, _ := store.Get(id)
+			item, err := store.Patch(id, patch)
 			if err != nil {
 				if _, ok := errors.AsType[model.NotFoundError](err); ok {
 					return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
@@ -117,6 +130,8 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 				}
 				return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 			}
+			SetAuditDataBefore(c, before)
+			SetAuditDataAfter(c, item)
 			reapplyAuthorizationHintsHook(applyHook, item.EntityID)
 			return c.JSON(item)
 		},
@@ -124,10 +139,14 @@ func registerAuthorityHints(r fiber.Router, store model.AuthorityHintsStore, app
 
 	withCacheWipe.Delete(
 		"/:authorityHintID", func(c fiber.Ctx) error {
-			if err := store.Delete(pathParam(c, "authorityHintID")); err != nil {
+			id := pathParam(c, "authorityHintID")
+			before, _ := store.Get(id)
+			if err := store.Delete(id); err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(oidfed.ErrorNotFound("authority hint not found"))
 			}
-			reapplyAuthorizationHintsHook(applyHook, pathParam(c, "authorityHintID"))
+			// A deletion has no after state; the removed resource is the before state.
+			SetAuditDataBefore(c, before)
+			reapplyAuthorizationHintsHook(applyHook, id)
 			return c.SendStatus(fiber.StatusNoContent)
 		},
 	)

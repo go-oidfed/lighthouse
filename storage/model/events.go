@@ -5,15 +5,15 @@ import (
 )
 
 // Event type constants for subordinate events.
+//
+// EventTypeCreated / EventTypeUpdated / EventTypeDeleted are shared with the
+// admin audit log (see audit_log.go) and are defined there; the JWKS system
+// event types the audit log reports use its "subordinate_jwks_*" vocabulary.
+// The subordinate history retains its own legacy vocabulary, hence the
+// SubordinateEventTypeJWKS* consts below.
 const (
-	// EventTypeCreated is recorded when a subordinate is created.
-	EventTypeCreated = "created"
-	// EventTypeDeleted is recorded when a subordinate is deleted.
-	EventTypeDeleted = "deleted"
 	// EventTypeStatusUpdated is recorded when a subordinate's status changes.
 	EventTypeStatusUpdated = "status_updated"
-	// EventTypeUpdated is recorded when a subordinate's basic info is updated.
-	EventTypeUpdated = "updated"
 	// EventTypeJWKAdded is recorded when a JWK is added to a subordinate's JWKS.
 	EventTypeJWKAdded = "jwk_added"
 	// EventTypeJWKRemoved is recorded when a JWK is removed from a subordinate's JWKS.
@@ -38,18 +38,16 @@ const (
 	EventTypeClaimDeleted = "claim_deleted"
 	// EventTypeLifetimeUpdated is recorded when subordinate lifetime is updated.
 	EventTypeLifetimeUpdated = "lifetime_updated"
-	// EventTypeJWKSRefreshed is recorded when a subordinate's JWKS are updated
-	// by the periodic refresher (approach A) after detecting a change in the
-	// subordinate's Entity Configuration.
-	EventTypeJWKSRefreshed = "jwks_refreshed"
-	// EventTypeJWKSUpdateTriggered is recorded when the
-	// federation_jwks_update_trigger_endpoint (approach B) is called and LH
-	// re-fetches the subordinate's JWKS from its Entity Configuration.
-	EventTypeJWKSUpdateTriggered = "jwks_update_triggered"
-	// EventTypeJWKSUpdated is recorded when the federation_jwks_update_endpoint
-	// (approach C) accepts a signed JWK Set from the subordinate and updates
-	// the stored JWKS.
-	EventTypeJWKSUpdated = "jwks_updated"
+	// SubordinateEventTypeJWKSRefreshed is the legacy subordinate-history
+	// event name for the periodic JWKS refresher (the audit log uses
+	// EventTypeJWKSRefreshed = "subordinate_jwks_refreshed" instead).
+	SubordinateEventTypeJWKSRefreshed = "jwks_refreshed"
+	// SubordinateEventTypeJWKSUpdateTriggered is the legacy subordinate-history
+	// event name for the federation_jwks_update_trigger_endpoint.
+	SubordinateEventTypeJWKSUpdateTriggered = "jwks_update_triggered"
+	// SubordinateEventTypeJWKSUpdated is the legacy subordinate-history event
+	// name for the federation_jwks_update_endpoint.
+	SubordinateEventTypeJWKSUpdated = "jwks_updated"
 )
 
 // SubordinateEvent stores an event related to a subordinate.

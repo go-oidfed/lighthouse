@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -48,6 +49,8 @@ func (h *trustMarkSpecHandlers) create(c fiber.Ctx) error {
 	if err != nil {
 		return h.handleError(c, err)
 	}
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -69,11 +72,14 @@ func (h *trustMarkSpecHandlers) update(c fiber.Ctx) error {
 	}
 	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	updated, err := h.store.Update(specID, &spec)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType, updated.TrustMarkType)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -84,21 +90,27 @@ func (h *trustMarkSpecHandlers) patch(c fiber.Ctx) error {
 	}
 	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	patched, err := h.store.Patch(specID, updates)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType, patched.TrustMarkType)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, patched)
 	return c.JSON(patched)
 }
 
 func (h *trustMarkSpecHandlers) delete(c fiber.Ctx) error {
 	specID := pathParam(c, "trustMarkSpecID")
 	oldType := h.trustMarkType(specID)
+	before, _ := h.store.Get(specID)
 	if err := h.store.Delete(specID); err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidateTypes(oldType)
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -137,6 +149,9 @@ func (*trustMarkSpecHandlers) handleError(c fiber.Ctx, err error) error {
 	}
 	if alreadyExists, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(alreadyExists)))
+	}
+	if conflict, ok := errors.AsType[model.StatusConflictError](err); ok {
+		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(conflict)))
 	}
 	return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 }
@@ -181,6 +196,8 @@ func (h *trustMarkSubjectHandlers) create(c fiber.Ctx) error {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, created.EntityID)
+	// A creation has no before state; the new resource is the after state.
+	SetAuditDataAfter(c, created)
 	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
@@ -205,11 +222,85 @@ func (h *trustMarkSubjectHandlers) update(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("entity_id is required"))
 	}
 	oldEntityID := h.entityID(specID, subjectID)
+	before, _ := h.store.GetSubject(specID, subjectID)
 	updated, err := h.store.UpdateSubject(specID, subjectID, &subject)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, oldEntityID, updated.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
+	return c.JSON(updated)
+}
+
+func (h *trustMarkSubjectHandlers) patch(c fiber.Ctx) error {
+	specID := pathParam(c, "trustMarkSpecID")
+	subjectID := pathParam(c, "trustMarkSubjectID")
+
+	// Merge-patch (RFC 7386): only fields present are changed; null removes a
+	// member (description, additional_claims). expected_status is only
+	// meaningful together with a status change (compare-and-swap).
+	var body struct {
+		Status           *model.Status   `json:"status"`
+		ExpectedStatus   *model.Status   `json:"expected_status"`
+		Description      json.RawMessage `json:"description"`
+		AdditionalClaims json.RawMessage `json:"additional_claims"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid body"))
+	}
+	if body.Status != nil && !body.Status.Valid() {
+		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid status"))
+	}
+	if body.ExpectedStatus != nil {
+		if body.Status == nil {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("expected_status requires status"))
+		}
+		if !body.ExpectedStatus.Valid() {
+			return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid expected_status"))
+		}
+	}
+
+	existing, err := h.store.GetSubject(specID, subjectID)
+	if err != nil {
+		return h.handleError(c, err)
+	}
+	merged := &model.AddTrustMarkSubject{
+		EntityID:         existing.EntityID,
+		Status:           existing.Status,
+		Description:      existing.Description,
+		AdditionalClaims: existing.AdditionalClaims,
+	}
+	if body.Status != nil {
+		merged.Status = *body.Status
+		merged.ExpectedStatus = body.ExpectedStatus
+	}
+	if body.Description != nil {
+		var desc string
+		if string(body.Description) != "null" {
+			if err := json.Unmarshal(body.Description, &desc); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid description"))
+			}
+		}
+		merged.Description = desc
+	}
+	if body.AdditionalClaims != nil {
+		var claims map[string]any
+		if string(body.AdditionalClaims) != "null" {
+			if err := json.Unmarshal(body.AdditionalClaims, &claims); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest("invalid additional_claims"))
+			}
+		}
+		merged.AdditionalClaims = claims
+	}
+
+	updated, err := h.store.UpdateSubject(specID, subjectID, merged)
+	if err != nil {
+		return h.handleError(c, err)
+	}
+	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, existing)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -217,10 +308,13 @@ func (h *trustMarkSubjectHandlers) delete(c fiber.Ctx) error {
 	specID := pathParam(c, "trustMarkSpecID")
 	subjectID := pathParam(c, "trustMarkSubjectID")
 	oldEntityID := h.entityID(specID, subjectID)
+	before, _ := h.store.GetSubject(specID, subjectID)
 	if err := h.store.DeleteSubject(specID, subjectID); err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, oldEntityID)
+	// A deletion has no after state; the removed resource is the before state.
+	SetAuditDataBefore(c, before)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -236,11 +330,14 @@ func (h *trustMarkSubjectHandlers) updateStatus(c fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(oidfed.ErrorInvalidRequest(err.Error()))
 	}
+	before, _ := h.store.GetSubject(specID, subjectID)
 	updated, err := h.store.ChangeSubjectStatus(specID, subjectID, status)
 	if err != nil {
 		return h.handleError(c, err)
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, before)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated)
 }
 
@@ -279,6 +376,8 @@ func (h *trustMarkSubjectHandlers) putAdditionalClaims(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, subject)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated.AdditionalClaims)
 }
 
@@ -314,6 +413,8 @@ func (h *trustMarkSubjectHandlers) copyAdditionalClaims(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 	}
 	h.invalidate(specID, updated.EntityID)
+	SetAuditDataBefore(c, subject)
+	SetAuditDataAfter(c, updated)
 	return c.JSON(updated.AdditionalClaims)
 }
 
@@ -358,6 +459,9 @@ func (*trustMarkSubjectHandlers) handleError(c fiber.Ctx, err error) error {
 	if alreadyExists, ok := errors.AsType[model.AlreadyExistsError](err); ok {
 		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(alreadyExists)))
 	}
+	if conflict, ok := errors.AsType[model.StatusConflictError](err); ok {
+		return c.Status(fiber.StatusConflict).JSON(oidfed.ErrorInvalidRequest(string(conflict)))
+	}
 	return c.Status(fiber.StatusInternalServerError).JSON(oidfed.ErrorServerError(err.Error()))
 }
 
@@ -382,6 +486,7 @@ func registerTrustMarkIssuance(r fiber.Router, store model.TrustMarkSpecStore, c
 	r.Post(subjectBase, subjectH.create)
 	r.Get(subjectBase+"/:trustMarkSubjectID", subjectH.get)
 	r.Put(subjectBase+"/:trustMarkSubjectID", subjectH.update)
+	r.Patch(subjectBase+"/:trustMarkSubjectID", subjectH.patch)
 	r.Delete(subjectBase+"/:trustMarkSubjectID", subjectH.delete)
 	r.Put(subjectBase+"/:trustMarkSubjectID/status", subjectH.updateStatus)
 

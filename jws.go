@@ -5,6 +5,7 @@ import (
 	"github.com/go-oidfed/lib/jwx/keymanagement/public"
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/pkg/errors"
+	"github.com/rs/zerolog/log"
 
 	"github.com/go-oidfed/lighthouse/api/adminapi"
 	"github.com/go-oidfed/lighthouse/storage"
@@ -17,6 +18,7 @@ import (
 //   - LH_SIGNING_KMS: Key management system ("filesystem", "pkcs11", or "db")
 //   - LH_SIGNING_PK_BACKEND: Public key storage backend ("filesystem" or "db")
 //   - LH_SIGNING_AUTO_GENERATE_KEYS: Auto-generate keys if missing (bool)
+//   - LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT: Temporary legacy composite signature verification (bool)
 //   - LH_SIGNING_FILESYSTEM_KEY_FILE: Path to single key file
 //   - LH_SIGNING_FILESYSTEM_KEY_DIR: Directory for key files
 //   - LH_SIGNING_PKCS11_STORAGE_DIR: PKCS#11 storage directory
@@ -40,6 +42,13 @@ type SigningConf struct {
 	// AutoGenerateKeys enables automatic key generation if keys are missing.
 	// Env: LH_SIGNING_AUTO_GENERATE_KEYS
 	AutoGenerateKeys bool `yaml:"auto_generate_keys" envconfig:"AUTO_GENERATE_KEYS"`
+	// LegacyCompositeWireFormat temporarily enables verification of composite
+	// (PQC-hybrid) signature tokens produced by go-oidfed/lib < 0.16, which
+	// signed base64url(M') instead of raw M'. It is a temporary compatibility
+	// option and will be removed in a future release. Signing always uses the
+	// current draft-07 format.
+	// Env: LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT
+	LegacyCompositeWireFormat bool `yaml:"legacy_composite_wire_format" envconfig:"LEGACY_COMPOSITE_WIRE_FORMAT"`
 	// FileSystemBackend holds filesystem-based key storage configuration.
 	// Env prefix: LH_SIGNING_FILESYSTEM_
 	FileSystemBackend struct {
@@ -112,6 +121,12 @@ func initKey(entityID string, c SigningConf, storages model.Backends) (
 	keyManagement adminapi.KeyManagement,
 	err error,
 ) {
+	SetLegacyCompositeWireFormat(c.LegacyCompositeWireFormat)
+	if c.LegacyCompositeWireFormat {
+		log.Warn().Msg(
+			"signing.legacy_composite_wire_format is enabled: legacy composite signature verification is a temporary compatibility option and will be removed in a future release",
+		)
+	}
 	keyManagement.KMS = c.KMS
 	switch c.PKBackend {
 	case PKBackendFilesystem:
@@ -154,23 +169,30 @@ func initKey(entityID string, c SigningConf, storages model.Backends) (
 	switch c.KMS {
 	case KMSFilesystem:
 		if c.FileSystemBackend.KeyFile != "" {
+			if e = migrateLegacyCompositeKeyFile(c.FileSystemBackend.KeyFile); e != nil {
+				err = errors.Wrap(e, "could not migrate legacy composite key file")
+				return
+			}
 			keyManagement.BasicKeys = &kms.SingleSigningKeyFile{
 				Alg:  alg,
 				Path: c.FileSystemBackend.KeyFile,
 			}
 		} else {
-			keyManagement.Keys = kms.NewSingleAlgFilesystemKMS(
-				alg, kms.FilesystemKMSConfig{
-					KMSConfig: kms.KMSConfig{
-						GenerateKeys: c.AutoGenerateKeys,
-						RSAKeyLen:    rsaKeyLen,
-						KeyRotation:  rotationConf,
-						EntityID:     entityID,
-					},
-					Dir:    c.FileSystemBackend.KeyDir,
-					TypeID: "federation",
-				}, keyManagement.KMSManagedPKs,
+			pemStorer := newMigratingPEMStorer(&kms.FilesystemPEMStorage{Dir: c.FileSystemBackend.KeyDir})
+			pkms := kms.NewPEMStorageKMS(
+				kms.KMSConfig{
+					GenerateKeys: c.AutoGenerateKeys,
+					Algs:         []jwa.SignatureAlgorithm{alg},
+					DefaultAlg:   alg,
+					RSAKeyLen:    rsaKeyLen,
+					KeyRotation:  rotationConf,
+					EntityID:     entityID,
+				},
+				pemStorer,
+				&kms.FilesystemStateStorer{Dir: c.FileSystemBackend.KeyDir},
+				keyManagement.KMSManagedPKs,
 			)
+			keyManagement.Keys = &kms.FilesystemKMS{PEMStorageKMS: pkms}
 		}
 	case KMSPKCS11:
 		keyManagement.Keys = kms.NewSingleAlgPKCS11KMS(
@@ -196,7 +218,7 @@ func initKey(entityID string, c SigningConf, storages model.Backends) (
 			}, keyManagement.KMSManagedPKs,
 		)
 	case KMSDatabase:
-		pemStorer := storage.NewDBPEMStorer(storages.DB, "federation")
+		pemStorer := newMigratingPEMStorer(storage.NewDBPEMStorer(storages.DB, "federation"))
 		stateStorer := storage.NewDBStateStorer(storages.KV, "federation")
 		keyManagement.Keys = kms.NewPEMStorageKMS(
 			kms.KMSConfig{

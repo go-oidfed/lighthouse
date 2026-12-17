@@ -108,6 +108,25 @@ func (s *AuthorityHintsStorage) Patch(ident string, patch map[string]any) (*mode
 	if err != nil {
 		return nil, err
 	}
+	if v, ok := patch["entity_id"]; ok {
+		if v == nil {
+			return nil, model.ValidationError("entity_id cannot be null")
+		}
+		newID, ok := v.(string)
+		if !ok {
+			return nil, model.ValidationError("entity_id must be a string")
+		}
+		if newID == "" {
+			return nil, model.ValidationError("entity_id is required")
+		}
+		if newID != item.EntityID {
+			var existing model.AuthorityHint
+			if err := s.db.Where("entity_id = ? AND id != ?", newID, item.ID).First(&existing).Error; err == nil {
+				return nil, model.AlreadyExistsError("authority hint already exists")
+			}
+			item.EntityID = newID
+		}
+	}
 	if v, ok := patch["description"]; ok {
 		if v == nil {
 			item.Description = ""
@@ -157,17 +176,16 @@ func (s *AuthorityHintsStorage) Delete(ident string) error {
 // isUniqueConstraintError performs a cheap check across supported drivers.
 func isUniqueConstraintError(err error) bool {
 	msg := err.Error()
-	// sqlite | mysql | postgres common markers
-	if
-	// SQLite
-	(containsAny(msg, "UNIQUE constraint failed", "constraint failed")) ||
+	return containsAny(
+		msg,
+		// SQLite: only the UNIQUE marker — "constraint failed" alone would also
+		// match FOREIGN KEY constraint failures and mislabel them as duplicates.
+		"UNIQUE constraint failed",
 		// MySQL
-		(containsAny(msg, "Duplicate entry", "Error 1062")) ||
+		"Duplicate entry", "Error 1062",
 		// Postgres
-		(containsAny(msg, "duplicate key value", "violates unique constraint")) {
-		return true
-	}
-	return false
+		"duplicate key value", "violates unique constraint",
+	)
 }
 
 func containsAny(s string, subs ...string) bool {

@@ -16,9 +16,9 @@ type TrustMarkType struct {
 	DeletedAt     gorm.DeletedAt    `gorm:"index" json:"-"`
 	TrustMarkType string            `gorm:"size:255;uniqueIndex" json:"trust_mark_type"`
 	OwnerID       *uint             `json:"owner_id,omitempty"`
-	Owner         *TrustMarkOwner   `json:"owner,omitempty"`
+	Owner         *TrustMarkOwner   `json:"trust_mark_owner,omitempty"`
 	Description   string            `gorm:"type:text" json:"description,omitempty"`
-	Issuers       []TrustMarkIssuer `gorm:"many2many:trust_mark_type_issuers" json:"issuers,omitempty"`
+	Issuers       []TrustMarkIssuer `gorm:"many2many:trust_mark_type_issuers" json:"trust_mark_issuers,omitempty"`
 }
 
 // TrustMarkOwner represents the owner of a trust mark type.
@@ -29,9 +29,13 @@ type TrustMarkOwner struct {
 	UpdatedAt   int            `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
 	EntityID    string         `gorm:"size:255;uniqueIndex" json:"entity_id"`
-	JWKSID      uint           `json:"-"`
+	JWKSID      *uint          `json:"-"`
 	JWKS        JWKS           `json:"jwks"`
 	Description string         `gorm:"type:text" json:"description,omitempty"`
+	// Types lists the trust mark types this owner owns. It is not a gorm
+	// association (the relation lives on TrustMarkType.OwnerID) and is loaded
+	// explicitly by storage so Owner responses carry trust_mark_types.
+	Types []TrustMarkType `gorm:"-" json:"trust_mark_types,omitempty"`
 }
 
 // AddTrustMarkOwner is the request payload to create/update a TrustMarkOwner
@@ -39,6 +43,15 @@ type AddTrustMarkOwner struct {
 	OwnerID  *string `json:"owner_id,omitempty"`
 	EntityID string  `json:"entity_id,omitempty"`
 	JWKS     JWKS    `json:"jwks,omitzero"`
+}
+
+// PatchTrustMarkOwner is the merge-patch (RFC 7386) payload for a
+// TrustMarkOwner. `entity_id` was previously not changeable via PATCH (v1);
+// on v2 it renames the owner.
+type PatchTrustMarkOwner struct {
+	EntityID    *string `json:"entity_id,omitempty"`
+	Description *string `json:"description,omitempty"`
+	JWKS        *JWKS   `json:"jwks,omitempty"`
 }
 
 // UnmarshalJSON allows owner_id to be provided as either a number or a numeric string.
@@ -78,6 +91,16 @@ type AddTrustMarkType struct {
 	TrustMarkIssuers []AddTrustMarkIssuer `json:"trust_mark_issuers,omitempty"`
 }
 
+// PatchTrustMarkType is the merge-patch (RFC 7386) payload for a TrustMarkType.
+// `trust_mark_type` was previously not changeable via PATCH (v1); on v2 it
+// renames the type.
+type PatchTrustMarkType struct {
+	TrustMarkType    *string               `json:"trust_mark_type,omitempty"`
+	Description      *string               `json:"description,omitempty"`
+	TrustMarkIssuers *[]AddTrustMarkIssuer `json:"trust_mark_issuers,omitempty"`
+	TrustMarkOwner   *AddTrustMarkOwner    `json:"trust_mark_owner,omitempty"`
+}
+
 // TrustMarkTypesStore abstracts CRUD and relations for TrustMarkType, its owner, and issuers.
 type TrustMarkTypesStore interface {
 	// Types
@@ -85,6 +108,7 @@ type TrustMarkTypesStore interface {
 	Create(req AddTrustMarkType) (*TrustMarkType, error)
 	Get(ident string) (*TrustMarkType, error)
 	Update(ident string, req AddTrustMarkType) (*TrustMarkType, error)
+	Patch(ident string, req PatchTrustMarkType) (*TrustMarkType, error)
 	Delete(ident string) error
 	// Aggregates
 	OwnersByType() (oidfed.TrustMarkOwners, error)
@@ -108,6 +132,14 @@ type AddTrustMarkIssuer struct {
 	IssuerID    *string `json:"issuer_id,omitempty"`
 	Issuer      string  `json:"issuer,omitempty"`
 	Description string  `json:"description,omitempty"`
+}
+
+// PatchTrustMarkIssuer is the merge-patch (RFC 7386) payload for a
+// TrustMarkIssuer. `issuer` was previously not changeable via PATCH (v1); on
+// v2 it renames the issuer.
+type PatchTrustMarkIssuer struct {
+	Issuer      *string `json:"issuer,omitempty"`
+	Description *string `json:"description,omitempty"`
 }
 
 // UnmarshalJSON allows issuer_id to be provided as either a number or a numeric string.
@@ -144,7 +176,7 @@ type TrustMarkIssuer struct {
 	DeletedAt   gorm.DeletedAt  `gorm:"index" json:"-"`
 	Issuer      string          `gorm:"size:255;uniqueIndex" json:"issuer"`
 	Description string          `gorm:"type:text" json:"description,omitempty"`
-	Types       []TrustMarkType `gorm:"many2many:trust_mark_type_issuers" json:"types,omitempty"`
+	Types       []TrustMarkType `gorm:"many2many:trust_mark_type_issuers" json:"trust_mark_types,omitempty"`
 }
 
 // TrustMarkOwnersStore manages global owners and their relations to types.
@@ -153,6 +185,7 @@ type TrustMarkOwnersStore interface {
 	Create(req AddTrustMarkOwner) (*TrustMarkOwner, error)
 	Get(ident string) (*TrustMarkOwner, error)
 	Update(ident string, req AddTrustMarkOwner) (*TrustMarkOwner, error)
+	Patch(ident string, req PatchTrustMarkOwner) (*TrustMarkOwner, error)
 	Delete(ident string) error
 	// Relations
 	Types(ident string) ([]uint, error)
@@ -167,6 +200,7 @@ type TrustMarkIssuersStore interface {
 	Create(req AddTrustMarkIssuer) (*TrustMarkIssuer, error)
 	Get(ident string) (*TrustMarkIssuer, error)
 	Update(ident string, req AddTrustMarkIssuer) (*TrustMarkIssuer, error)
+	Patch(ident string, req PatchTrustMarkIssuer) (*TrustMarkIssuer, error)
 	Delete(ident string) error
 	// Relations
 	Types(ident string) ([]uint, error)

@@ -61,7 +61,7 @@ func (s *UsersStorage) Get(username string) (*model.User, error) {
 }
 
 // Create creates a user with an Argon2id-hashed password
-func (s *UsersStorage) Create(username, password, displayName string) (*model.User, error) {
+func (s *UsersStorage) Create(username, password, displayName string, privileges *string) (*model.User, error) {
 	if username == "" || password == "" {
 		return nil, errors.Errorf("username and password are required")
 	}
@@ -81,6 +81,9 @@ func (s *UsersStorage) Create(username, password, displayName string) (*model.Us
 		PasswordHash: hash,
 		DisplayName:  displayName,
 	}
+	if privileges != nil {
+		u.Privileges = *privileges
+	}
 	if err := s.db.Create(&u).Error; err != nil {
 		return nil, err
 	}
@@ -88,8 +91,8 @@ func (s *UsersStorage) Create(username, password, displayName string) (*model.Us
 	return &u, nil
 }
 
-// Update updates display name / password / disabled
-func (s *UsersStorage) Update(username string, displayName *string, newPassword *string, disabled *bool) (
+// Update updates display name / password / disabled / privileges
+func (s *UsersStorage) Update(username string, displayName *string, newPassword *string, disabled *bool, privileges *string) (
 	*model.User, error,
 ) {
 	var u model.User
@@ -101,6 +104,9 @@ func (s *UsersStorage) Update(username string, displayName *string, newPassword 
 	}
 	if disabled != nil {
 		u.Disabled = *disabled
+	}
+	if privileges != nil {
+		u.Privileges = *privileges
 	}
 	if newPassword != nil {
 		if *newPassword == "" {

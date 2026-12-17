@@ -54,6 +54,7 @@ type AddTrustMark struct {
 // UpdateTrustMark is the request body for partial updates (PATCH).
 // Only non-nil fields will be updated.
 type UpdateTrustMark struct {
+	TrustMarkType      *string                  `json:"trust_mark_type,omitempty"`
 	TrustMarkIssuer    *string                  `json:"trust_mark_issuer,omitempty"`
 	TrustMark          *string                  `json:"trust_mark,omitempty"`
 	Refresh            *bool                    `json:"refresh,omitempty"`

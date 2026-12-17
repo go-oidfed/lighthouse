@@ -44,14 +44,12 @@ func setupSubordinateStatementApp(t *testing.T) (*fiber.App, model.Backends) {
 	store := newSubordinateTestStorage(t)
 
 	backends := model.Backends{
-		Subordinates:      store.SubordinateStorage(),
-		SubordinateEvents: store.SubordinateEventsStorage(),
-		KV:                store.KeyValue(),
+		Subordinates: store.SubordinateStorage(),
+		KV:           store.KeyValue(),
 		Transaction: func(fn model.TransactionFunc) error {
 			return fn(&model.Backends{
-				Subordinates:      store.SubordinateStorage(),
-				SubordinateEvents: store.SubordinateEventsStorage(),
-				KV:                store.KeyValue(),
+				Subordinates: store.SubordinateStorage(),
+				KV:           store.KeyValue(),
 			})
 		},
 	}

@@ -33,6 +33,7 @@ type Backends struct {
 	DB                  *gorm.DB
 	Subordinates        SubordinateStorageBackend
 	SubordinateEvents   SubordinateEventStore
+	AuditLog            AdminEventStore
 	TrustMarks          TrustMarkedEntitiesStorageBackend
 	TrustMarkSpecs      TrustMarkSpecStore
 	TrustMarkInstances  IssuedTrustMarkInstanceStore
@@ -46,6 +47,7 @@ type Backends struct {
 	FederationEndpoints FederationEndpointStore
 	KV                  KeyValueStore
 	Users               UsersStore
+	Tokens              TokenStore
 	PKStorages          func(string) public.PublicKeyStorage
 	Stats               StatsStorageBackend
 	JTI                 JTIStorageBackend

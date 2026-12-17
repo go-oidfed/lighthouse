@@ -1,6 +1,8 @@
 package config
 
 import (
+	"time"
+
 	"github.com/go-oidfed/lighthouse"
 	"github.com/go-oidfed/lighthouse/storage"
 )
@@ -26,6 +28,7 @@ type apiConf struct {
 //
 // Environment variables (with prefix LH_API_ADMIN_):
 //   - LH_API_ADMIN_ENABLED: Enable admin API
+//   - LH_API_ADMIN_VERSIONS: Admin API versions to mount (comma-separated: v1,v2)
 //   - LH_API_ADMIN_USERS_ENABLED: Enable user management
 //   - LH_API_ADMIN_PORT: Admin API port (0 = use main server)
 //   - LH_API_ADMIN_PASSWORD_HASHING_*: Password hashing parameters
@@ -39,6 +42,11 @@ type adminAPIConf struct {
 	// Enabled enables the admin API.
 	// Env: LH_API_ADMIN_ENABLED
 	Enabled bool `yaml:"enabled" envconfig:"ENABLED"`
+	// Versions lists which admin API versions are mounted: any subset of "v1"
+	// and "v2"; empty (default) mounts both. v1 keeps the legacy subordinate
+	// event history; v2 uses the admin audit log and GET /info.
+	// Env: LH_API_ADMIN_VERSIONS (comma-separated)
+	Versions []string `yaml:"versions" envconfig:"ADMIN_VERSIONS"`
 	// UsersEnabled enables user management.
 	// Env: LH_API_ADMIN_USERS_ENABLED
 	UsersEnabled bool `yaml:"users_enabled" envconfig:"USERS_ENABLED"`
@@ -63,12 +71,17 @@ type adminAPIConf struct {
 	// When enabled with a custom port, the admin API will serve HTTPS instead of HTTP.
 	// Env prefix: LH_API_ADMIN_TLS_
 	TLS lighthouse.TLSConf `yaml:"tls" envconfig:"TLS"`
+	// SessionTTL is the lifetime of a session token issued by POST /login to
+	// the v2 admin API. Zero means the default (8 hours).
+	// Env: LH_API_ADMIN_SESSION_TTL
+	SessionTTL time.Duration `yaml:"session_ttl" envconfig:"SESSION_TTL"`
 }
 
 var defaultAPIConf = apiConf{
 	Admin: adminAPIConf{
 		Enabled:      true,
 		UsersEnabled: true,
+		Versions:     []string{"v1", "v2"},
 		Port:         0, // 0 means use main server
 		Argon2idParams: storage.Argon2idParams{
 			Time:        1,
@@ -93,5 +106,6 @@ var defaultAPIConf = apiConf{
 			Cert:         "",
 			Key:          "",
 		},
+		SessionTTL: 8 * time.Hour,
 	},
 }

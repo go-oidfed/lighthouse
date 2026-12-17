@@ -2,6 +2,7 @@ package lighthouse
 
 import (
 	stderrors "errors"
+	"fmt"
 
 	oidfed "github.com/go-oidfed/lib"
 	"github.com/go-oidfed/lib/jwx"
@@ -129,7 +130,21 @@ func (fed *LightHouse) AddJWKSUpdateTriggerEndpoint(
 			return ctx.JSON(oidfed.ErrorServerError("failed to refresh JWKS: " + err.Error()))
 		}
 
-		// Record an event for the trigger.
+		// Record an audit notification for the trigger.
+		message := ""
+		if changed {
+			message = "jwks changed"
+		}
+		recordSubordinateAuditSystemEvent(
+			fed.storages.AuditLog,
+			model.EventTypeJWKSUpdateTriggered,
+			message,
+			fmt.Sprintf("%d", info.ID),
+			target,
+			nowUnix(),
+		)
+
+		// Record the legacy subordinate history event too.
 		if fed.storages.SubordinateEvents != nil {
 			var actor *string
 			if endpoint.AuthEnabled {
@@ -140,7 +155,7 @@ func (fed *LightHouse) AddJWKSUpdateTriggerEndpoint(
 					SubordinateID: info.ID,
 					Actor:         actor,
 					Timestamp:     nowUnix(),
-					Type:          model.EventTypeJWKSUpdateTriggered,
+					Type:          model.SubordinateEventTypeJWKSUpdateTriggered,
 					Message:       boolPtrIfTrue(changed, "jwks changed"),
 				},
 			)

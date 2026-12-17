@@ -1,6 +1,8 @@
 package adminapi
 
 import (
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -11,12 +13,21 @@ import (
 
 // StatsAPI provides REST endpoints for querying statistics.
 type StatsAPI struct {
-	storage model.StatsStorageBackend
+	storage        model.StatsStorageBackend
+	detailedDays   int
+	aggregatedDays int
 }
 
-// NewStatsAPI creates a new stats API instance.
-func NewStatsAPI(storage model.StatsStorageBackend) *StatsAPI {
-	return &StatsAPI{storage: storage}
+// NewStatsAPI creates a new stats API instance. Retention days fall back to
+// the defaults (90 detailed / 365 aggregated) when zero.
+func NewStatsAPI(storage model.StatsStorageBackend, detailedDays, aggregatedDays int) *StatsAPI {
+	if detailedDays <= 0 {
+		detailedDays = 90
+	}
+	if aggregatedDays <= 0 {
+		aggregatedDays = 365
+	}
+	return &StatsAPI{storage: storage, detailedDays: detailedDays, aggregatedDays: aggregatedDays}
 }
 
 // RegisterRoutes registers all stats routes under the given router group.
@@ -31,6 +42,18 @@ func (api *StatsAPI) RegisterRoutes(r fiber.Router) {
 	r.Get("/latency", api.getLatency)
 	r.Get("/daily", api.getDailyStats)
 	r.Get("/export", api.export)
+	// Retention lets clients know which windows are backed by per-request
+	// logs (detailed, filterable) versus daily rollups (aggregated only).
+	r.Get("/retention", api.getRetention)
+}
+
+// getRetention returns the configured stats retention periods.
+// GET /stats/retention
+func (api *StatsAPI) getRetention(c fiber.Ctx) error {
+	return c.JSON(fiber.Map{
+		"detailed_days":   api.detailedDays,
+		"aggregated_days": api.aggregatedDays,
+	})
 }
 
 // parseTimeRange extracts from/to time parameters from the request.
@@ -72,12 +95,35 @@ func parseLimit(c fiber.Ctx) int {
 	return limit
 }
 
+// parseStatsFilter extracts per-request filter parameters from the request.
+// All fields are optional; an empty request yields an empty (no-op) filter.
+func parseStatsFilter(c fiber.Ctx) (stats.Filter, error) {
+	var f stats.Filter
+	if s := c.Query("status"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return f, fmt.Errorf("invalid status filter %q: must be an integer", s)
+		}
+		f.StatusCode = n
+	}
+	f.ClientIP = c.Query("client_ip")
+	f.UserAgent = c.Query("user_agent")
+	f.ParamKey = c.Query("param_key")
+	f.ParamValue = c.Query("param_value")
+	return f, nil
+}
+
 // getSummary returns overall statistics for the given time range.
 // GET /stats/summary?from=2024-01-01&to=2024-01-31
 func (api *StatsAPI) getSummary(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
 
-	summary, err := api.storage.GetSummary(from, to)
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	summary, err := api.storage.GetSummary(from, to, f)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -95,9 +141,14 @@ func (api *StatsAPI) getSummary(c fiber.Ctx) error {
 // GET /stats/top/endpoints?from=&to=&limit=10
 func (api *StatsAPI) getTopEndpoints(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	limit := parseLimit(c)
 
-	entries, err := api.storage.GetTopEndpoints(from, to, limit)
+	entries, err := api.storage.GetTopEndpoints(from, to, f, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -116,9 +167,14 @@ func (api *StatsAPI) getTopEndpoints(c fiber.Ctx) error {
 // GET /stats/top/user-agents?from=&to=&limit=10
 func (api *StatsAPI) getTopUserAgents(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	limit := parseLimit(c)
 
-	entries, err := api.storage.GetTopUserAgents(from, to, limit)
+	entries, err := api.storage.GetTopUserAgents(from, to, f, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -137,9 +193,14 @@ func (api *StatsAPI) getTopUserAgents(c fiber.Ctx) error {
 // GET /stats/top/clients?from=&to=&limit=10
 func (api *StatsAPI) getTopClients(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	limit := parseLimit(c)
 
-	entries, err := api.storage.GetTopClients(from, to, limit)
+	entries, err := api.storage.GetTopClients(from, to, f, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -158,9 +219,14 @@ func (api *StatsAPI) getTopClients(c fiber.Ctx) error {
 // GET /stats/top/countries?from=&to=&limit=10
 func (api *StatsAPI) getTopCountries(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	limit := parseLimit(c)
 
-	entries, err := api.storage.GetTopCountries(from, to, limit)
+	entries, err := api.storage.GetTopCountries(from, to, f, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -179,10 +245,15 @@ func (api *StatsAPI) getTopCountries(c fiber.Ctx) error {
 // GET /stats/top/params?from=&to=&endpoint=fetch&limit=10
 func (api *StatsAPI) getTopParams(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	limit := parseLimit(c)
 	endpoint := c.Query("endpoint")
 
-	entries, err := api.storage.GetTopQueryParams(from, to, endpoint, limit)
+	entries, err := api.storage.GetTopQueryParams(from, to, endpoint, f, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -202,10 +273,15 @@ func (api *StatsAPI) getTopParams(c fiber.Ctx) error {
 // GET /stats/timeseries?from=&to=&endpoint=&interval=hour
 func (api *StatsAPI) getTimeSeries(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	endpoint := c.Query("endpoint")
 	interval := stats.ParseInterval(c.Query("interval", "hour"))
 
-	points, err := api.storage.GetTimeSeries(from, to, endpoint, interval)
+	points, err := api.storage.GetTimeSeries(from, to, endpoint, f, interval)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
@@ -225,9 +301,14 @@ func (api *StatsAPI) getTimeSeries(c fiber.Ctx) error {
 // GET /stats/latency?from=&to=&endpoint=
 func (api *StatsAPI) getLatency(c fiber.Ctx) error {
 	from, to := parseTimeRange(c)
+
+	f, err := parseStatsFilter(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
 	endpoint := c.Query("endpoint")
 
-	latency, err := api.storage.GetLatencyPercentiles(from, to, endpoint)
+	latency, err := api.storage.GetLatencyPercentiles(from, to, endpoint, f)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),

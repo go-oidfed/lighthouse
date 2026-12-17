@@ -227,7 +227,7 @@ func showStatsSummary(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	summary, err := statsStorage.GetSummary(from, to)
+	summary, err := statsStorage.GetSummary(from, to, stats.Filter{})
 	if err != nil {
 		return errors.Wrap(err, "failed to get summary")
 	}
@@ -271,7 +271,7 @@ func showTopEndpoints(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	entries, err := statsStorage.GetTopEndpoints(from, to, statsLimit)
+	entries, err := statsStorage.GetTopEndpoints(from, to, stats.Filter{}, statsLimit)
 	if err != nil {
 		return errors.Wrap(err, "failed to get top endpoints")
 	}
@@ -291,7 +291,7 @@ func showTopUserAgents(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	entries, err := statsStorage.GetTopUserAgents(from, to, statsLimit)
+	entries, err := statsStorage.GetTopUserAgents(from, to, stats.Filter{}, statsLimit)
 	if err != nil {
 		return errors.Wrap(err, "failed to get top user agents")
 	}
@@ -311,7 +311,7 @@ func showTopClients(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	entries, err := statsStorage.GetTopClients(from, to, statsLimit)
+	entries, err := statsStorage.GetTopClients(from, to, stats.Filter{}, statsLimit)
 	if err != nil {
 		return errors.Wrap(err, "failed to get top clients")
 	}
@@ -331,7 +331,7 @@ func showTopCountries(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	entries, err := statsStorage.GetTopCountries(from, to, statsLimit)
+	entries, err := statsStorage.GetTopCountries(from, to, stats.Filter{}, statsLimit)
 	if err != nil {
 		return errors.Wrap(err, "failed to get top countries")
 	}
@@ -377,7 +377,7 @@ func showTimeseries(_ *cobra.Command, _ []string) error {
 	}
 
 	interval := stats.ParseInterval(statsInterval)
-	points, err := statsStorage.GetTimeSeries(from, to, statsEndpoint, interval)
+	points, err := statsStorage.GetTimeSeries(from, to, statsEndpoint, stats.Filter{}, interval)
 	if err != nil {
 		return errors.Wrap(err, "failed to get time series")
 	}
@@ -408,7 +408,7 @@ func showLatency(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	latency, err := statsStorage.GetLatencyPercentiles(from, to, statsEndpoint)
+	latency, err := statsStorage.GetLatencyPercentiles(from, to, statsEndpoint, stats.Filter{})
 	if err != nil {
 		return errors.Wrap(err, "failed to get latency stats")
 	}

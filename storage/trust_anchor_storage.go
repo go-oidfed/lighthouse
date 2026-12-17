@@ -150,20 +150,61 @@ func (s *TrustAnchorStorage) Update(ident string, req model.AddTrustAnchor) (*mo
 	return s.findByIdent(ident)
 }
 
+// Patch partially updates a trust anchor (merge-patch): only fields that are
+// provided are changed. Identity (entity_id) cannot be changed via PATCH.
+func (s *TrustAnchorStorage) Patch(ident string, p model.PatchTrustAnchor) (*model.TrustAnchor, error) {
+	item, err := s.findByIdent(ident)
+	if err != nil {
+		return nil, err
+	}
+	if p.EnableJWKSUpdate != nil {
+		item.EnableJWKSUpdate = *p.EnableJWKSUpdate
+	}
+	if p.KeyPollInterval != nil {
+		item.KeyPollInterval = *p.KeyPollInterval
+	}
+	if p.EntityID != nil {
+		item.EntityID = *p.EntityID
+	}
+	// Save the row and replace the JWKS (if provided) in one transaction, so a
+	// failed JWKS replacement leaves the row unchanged.
+	err = s.db.Transaction(
+		func(tx *gorm.DB) error {
+			if err := tx.Save(item).Error; err != nil {
+				if isUniqueConstraintError(err) {
+					return model.AlreadyExistsError("trust anchor already exists")
+				}
+				return errors.Wrap(err, "trust_anchors: patch failed")
+			}
+			if p.JWKS != nil {
+				return replaceJWKS(tx, item, p.JWKS)
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.findByIdent(ident)
+}
+
 // replaceJWKS links a new JWKS row (or none) to the trust anchor and then
-// deletes the old one (if any), within the transaction tx. The old row can
+// deletes the old one (if any), within the transaction tx. A nil or empty jwks
+// clears the link (the trust anchor ends up with no JWKS). The old row can
 // only be deleted once the trust anchor no longer references it, because the
 // foreign key from trust_anchors.jwks_id refuses the reverse order.
 func replaceJWKS(tx *gorm.DB, ta *model.TrustAnchor, jwks *model.JWKS) error {
 	oldID := ta.JWKSID
 	var newID *uint
-	if jwks != nil && (jwks.Keys.Set != nil && jwks.Keys.Len() > 0) {
+	if jwks != nil && !jwks.IsEmpty() {
 		jwks.ID = 0
 		if err := tx.Create(jwks).Error; err != nil {
 			return errors.Wrap(err, "failed to create new JWKS")
 		}
 		newID = &jwks.ID
 	}
+	// UpdateColumn (not Save) so a nil link is actually persisted; gorm skips
+	// nil column updates and the preloaded association on Save.
 	if err := tx.Model(&model.TrustAnchor{}).Where("id = ?", ta.ID).
 		UpdateColumn("jwks_id", newID).Error; err != nil {
 		return errors.Wrap(err, "failed to link JWKS to trust anchor")

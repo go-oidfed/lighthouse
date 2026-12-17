@@ -11,6 +11,9 @@ import (
 	"github.com/go-oidfed/lighthouse/storage/model"
 )
 
+func boolPtr(b bool) *bool    { return &b }
+func int64Ptr(i int64) *int64 { return &i }
+
 func firstKeyID(t *testing.T, jwks model.JWKS) string {
 	t.Helper()
 	k, ok := jwks.Keys.Key(0)
@@ -43,6 +46,49 @@ func TestTrustAnchorStorage_UpdateReplacesPinnedJWKS(t *testing.T) {
 	var rows int64
 	require.NoError(t, store.DB().Model(&model.JWKS{}).Count(&rows).Error)
 	require.EqualValues(t, 1, rows, "the old JWKS row is deleted")
+}
+
+// TestTrustAnchorStorage_PatchReplacesPinnedJWKS is the v2 PATCH counterpart of
+// TestTrustAnchorStorage_UpdateReplacesPinnedJWKS.
+func TestTrustAnchorStorage_PatchReplacesPinnedJWKS(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	taStore := NewTrustAnchorStorage(store.DB())
+
+	const entityID = "https://ta.example.org"
+	oldJWKS := testOwnerJWKS(t)
+	_, err := taStore.Create(model.AddTrustAnchor{EntityID: entityID, JWKS: &oldJWKS})
+	require.NoError(t, err)
+
+	newJWKS := testOwnerJWKS(t)
+	updated, err := taStore.Patch(entityID, model.PatchTrustAnchor{JWKS: &newJWKS})
+	require.NoError(t, err)
+	require.Equal(t, firstKeyID(t, newJWKS), firstKeyID(t, updated.JWKS))
+
+	var rows int64
+	require.NoError(t, store.DB().Model(&model.JWKS{}).Count(&rows).Error)
+	require.EqualValues(t, 1, rows, "the old JWKS row is deleted")
+}
+
+// TestTrustAnchorStorage_PatchClearsJWKS detaches a linked JWKS (jwks_id ->
+// NULL) and permanently deletes the JWKS row without a FK failure.
+func TestTrustAnchorStorage_PatchClearsJWKS(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	taStore := NewTrustAnchorStorage(store.DB())
+
+	const entityID = "https://ta.example.org"
+	jwks := testOwnerJWKS(t)
+	created, err := taStore.Create(model.AddTrustAnchor{EntityID: entityID, JWKS: &jwks})
+	require.NoError(t, err)
+	require.NotNil(t, created.JWKSID)
+
+	empty := model.JWKS{}
+	updated, err := taStore.Patch(entityID, model.PatchTrustAnchor{JWKS: &empty})
+	require.NoError(t, err)
+	require.Nil(t, updated.JWKSID, "an empty jwks clears the link")
+
+	var rows int64
+	require.NoError(t, store.DB().Model(&model.JWKS{}).Count(&rows).Error)
+	require.EqualValues(t, 0, rows, "the cleared JWKS row is deleted")
 }
 
 // TestTrustAnchorStorage_DeletePinned deletes a trust anchor with pinned keys,
@@ -109,6 +155,31 @@ func TestTrustAnchorStorage_UpdateIsAtomic(t *testing.T) {
 	newJWKS := testOwnerJWKS(t)
 	_, err = taStore.Update(entityID, model.AddTrustAnchor{
 		EntityID: entityID, JWKS: &newJWKS, EnableJWKSUpdate: true, KeyPollInterval: 600,
+	})
+	require.Error(t, err)
+
+	got, err := taStore.Get(entityID)
+	require.NoError(t, err)
+	require.False(t, got.EnableJWKSUpdate, "refresh stays off")
+	require.EqualValues(t, 60, got.KeyPollInterval)
+	require.Equal(t, firstKeyID(t, oldJWKS), firstKeyID(t, got.JWKS), "the old keys stay")
+}
+
+// TestTrustAnchorStorage_PatchIsAtomic forces the JWKS replacement to fail
+// during a PATCH: the trust anchor row must be left as it was.
+func TestTrustAnchorStorage_PatchIsAtomic(t *testing.T) {
+	store := newTrustMarkOwnerTestStorage(t)
+	taStore := NewTrustAnchorStorage(store.DB())
+
+	const entityID = "https://ta.example.org"
+	oldJWKS := testOwnerJWKS(t)
+	_, err := taStore.Create(model.AddTrustAnchor{EntityID: entityID, JWKS: &oldJWKS, KeyPollInterval: 60})
+	require.NoError(t, err)
+
+	failJWKS(t, store.DB(), true)
+	newJWKS := testOwnerJWKS(t)
+	_, err = taStore.Patch(entityID, model.PatchTrustAnchor{
+		JWKS: &newJWKS, EnableJWKSUpdate: boolPtr(true), KeyPollInterval: int64Ptr(600),
 	})
 	require.Error(t, err)
 

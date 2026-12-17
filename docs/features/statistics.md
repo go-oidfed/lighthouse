@@ -37,8 +37,10 @@ See [Statistics Configuration](../config/static/stats.md) for all options.
 
 ## REST API
 
-All statistics endpoints are under `/api/v1/admin/stats/` and require 
-authentication (same as other admin endpoints).
+All statistics endpoints are available under both `/api/v1/admin/stats/`
+(v1) and `/api/admin/v2/stats/` (v2), and require authentication (same as
+other admin endpoints). The v2 paths are documented in the v2 OpenAPI spec
+(and gated by the `stats` feature of `GET /info`).
 
 ### Common Query Parameters
 
@@ -49,6 +51,16 @@ authentication (same as other admin endpoints).
 | `limit` | integer | 10 | Number of results for top-N queries (max 100) |
 | `endpoint` | string | all | Filter by specific endpoint |
 | `interval` | string | hour | Time bucket size for time series |
+| `status` | int | — | Filter by HTTP status code (exact) |
+| `client_ip` | string | — | Filter by client IP address (exact) |
+| `user_agent` | string | — | Filter by user agent string (exact; matched via its hash) |
+| `param_key` / `param_value` | string | — | Filter by a captured query parameter pair; a bare `param_key` matches any value |
+
+The `status`, `client_ip`, `user_agent` and `param_key`/`param_value` filters
+apply to the raw request-log queries (`summary`, `top/*`, `timeseries`,
+`latency`) and only within the detailed-log retention window (see Data
+Retention). `/stats/daily` reads the rollups and ignores them; its rows are
+status/endpoint filterable at the rollup grouping level.
 
 ### Endpoints
 

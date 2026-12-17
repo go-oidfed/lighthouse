@@ -31,30 +31,41 @@ var DefaultSubordinateStatus = model.StatusActive
 // data changes and event recording.
 func RegisterSubordinateHandlers(
 	r fiber.Router,
+	paths routePaths,
 	storages model.Backends,
 	fedEntity oidfed.FederationEntity,
 	ctrl LighthouseController,
+	withHistory bool,
 ) {
 	// Register general endpoints first (routes without :subordinateID in the path)
 	// These must be registered before subordinate-specific routes to avoid conflicts
 
-	// General metadata policies: /subordinates/metadata-policies/*
-	registerGeneralMetadataPolicies(r, storages.KV)
+	// General subordinate config is covered on v2 by the /subordinates/config
+	// aggregate; the general constraints and metadata-policy aggregates stay
+	// mounted on both versions (v2 spec: general_constraints /
+	// general_metadata_policy paths), while the per-piece general routes
+	// (additional claims, lifetime) are v1-only (withHistory).
+	// General metadata policies: {paths.GeneralMetadataPolicies}/*
+	registerGeneralMetadataPolicies(r, paths.GeneralMetadataPolicies, storages.KV, withHistory)
+	// General constraints: /subordinates/constraints/*
+	registerGeneralConstraints(r, storages.KV, withHistory)
+	if withHistory {
+		// General additional claims: /subordinates/additional-claims/*
+		registerGeneralAdditionalClaims(r, storages.KV)
+		// General lifetime: /subordinates/lifetime
+		registerGeneralSubordinateLifetime(r, storages.KV)
+	}
 
 	// General metadata policy crit: /subordinates/metadata-policy-crit/*
 	registerSubordinateMetadataPolicyCrit(r, storages.KV)
 
-	// General constraints: /subordinates/constraints/*
-	registerGeneralConstraints(r, storages.KV)
-
-	// General additional claims: /subordinates/additional-claims/*
-	registerGeneralAdditionalClaims(r, storages.KV)
-
-	// General lifetime: /subordinates/lifetime
-	registerGeneralSubordinateLifetime(r, storages.KV)
+	// General subordinate config aggregate: /subordinates/config (v2 only).
+	if !withHistory {
+		registerSubordinateConfig(r, &storages)
+	}
 
 	// Base CRUD operations: /subordinates, /subordinates/:subordinateID, etc.
-	registerSubordinatesBase(r, storages, ctrl)
+	registerSubordinatesBase(r, storages, ctrl, withHistory)
 
 	// Statement preview: /subordinates/:subordinateID/statement
 	registerSubordinateStatement(r, storages.Subordinates, storages.KV, fedEntity)
@@ -62,15 +73,19 @@ func RegisterSubordinateHandlers(
 	// Subordinate-specific metadata: /subordinates/:subordinateID/metadata/*
 	registerSubordinateMetadata(r, storages)
 
-	// Subordinate-specific metadata policies: /subordinates/:subordinateID/metadata-policies/*
-	registerSubordinateMetadataPolicies(r, storages)
+	// Subordinate-specific metadata policies: {paths.SubordinateMetadataPolicies}/*
+	registerSubordinateMetadataPolicies(r, paths.SubordinateMetadataPolicies, storages)
 
 	// Subordinate-specific constraints: /subordinates/:subordinateID/constraints/*
 	registerSubordinateConstraints(r, storages)
 
 	// Subordinate-specific JWKS: /subordinates/:subordinateID/jwks/*
-	registerSubordinateKeys(r, storages)
+	// v2 keeps PUT/POST/DELETE but drops the granular GET (v1-only).
+	registerSubordinateKeys(r, storages, withHistory)
 
 	// Subordinate-specific additional claims: /subordinates/:subordinateID/additional-claims/*
-	registerSubordinateAdditionalClaims(r, storages)
+	// v1-only on v2; the per-sub claims are folded into PUT/PATCH {id}.
+	if withHistory {
+		registerSubordinateAdditionalClaims(r, storages)
+	}
 }

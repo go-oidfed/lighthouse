@@ -173,11 +173,10 @@ Select signing algorithm:
   16. ML-DSA-87
   17. ML-DSA-44-ES256
   18. ML-DSA-65-ES256
-  19. ML-DSA-87-ES384
-  20. ML-DSA-44-Ed25519
-  21. ML-DSA-65-Ed25519
-  22. ML-DSA-87-Ed448
-Select [1-22] (Enter to keep current): 8
+  19. ML-DSA-65-ES384
+  20. ML-DSA-87-ES384
+  21. ML-DSA-44-Ed25519
+Select [1-21] (Enter to keep current): 8
   Set to PS512
 
 ========================================

@@ -54,6 +54,11 @@ signing:
   
   # Automatically generate signing keys if none exist
   auto_generate_keys: true
+
+  # TEMPORARY: also verify composite (PQC-hybrid) signatures produced by
+  # go-oidfed/lib < 0.16.0 (legacy base64url(M') wire format). Signing always
+  # uses the current format. This option will be removed in a future release.
+  # legacy_composite_wire_format: false
   
   # Filesystem KMS configuration
   filesystem:
@@ -123,6 +128,13 @@ api:
     # Enable the Admin API
     enabled: true
     
+    # Which admin API versions to mount. Any subset of "v1" and "v2";
+    # empty (default) mounts both. v1 keeps the legacy subordinate event
+    # history; v2 uses the admin audit log (GET /auditlog) and GET /info.
+    versions:
+      - "v1"
+      - "v2"
+    
     # Enable user management endpoints
     users_enabled: true
     
@@ -135,6 +147,10 @@ api:
     
     # HTTP header name for actor extraction (when actor_source includes header)
     # actor_header: "X-Actor"
+
+    # Lifetime of a session token issued by POST /login (v2 admin API). After
+    # this the client must log in again.
+    # session_ttl: 8h
     
     # Password hashing parameters (Argon2id)
     # These are secure defaults - only change if you understand the implications

@@ -50,6 +50,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 		if endpoint.URL != "" {
 			fed.fedMetadata.Extra["federation_enroll_endpoint"] = endpoint.ValidateURL(fed.FederationEntity.EntityID())
 		}
+		fed.setEnrollChecker(checker)
 		return nil
 	}
 	// Build the auth middleware before advertising so an auth misconfiguration
@@ -197,6 +198,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 				return writeBlocked()
 			}
 		}
+		fed.recordEnrollmentEvent(store, entityConfig.Subject, model.EventTypeCreated, req.EntityTypes, "enrolled")
 		fed.notifySubordinateJWKSRefresher(entityConfig.Subject)
 		return writeActiveStatement(finalInfo)
 	}
@@ -208,6 +210,7 @@ func (fed *LightHouse) AddEnrollEndpoint(
 	} else {
 		fed.registerEndpoint(model.EndpointTypeEnroll, endpoint.Path, fiber.MethodGet, handler, nil)
 	}
+	fed.setEnrollChecker(checker)
 
 	return nil
 }

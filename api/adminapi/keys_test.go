@@ -102,7 +102,7 @@ func setupPublicKeyApp(t *testing.T) (*fiber.App, KeyManagement, *storage.Storag
 			})
 		},
 	}
-	registerKeys(app, km, store.KeyValue(), backends)
+	registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 	return app, km, store
 }
 
@@ -542,7 +542,7 @@ func TestGetEntityConfigurationJWKS(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		injectTestKey(t, app, "jwks-key-1")
 
@@ -589,7 +589,7 @@ func TestGetEntityConfigurationJWKS(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("GET", "/entity-configuration/jwks", http.NoBody)
 		resp, respBody := doRequest(t, app, req)
@@ -632,7 +632,7 @@ func TestGetEntityConfigurationJWKS(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		// Inject a key, then expire it
 		injectTestKey(t, app, "expired-key")
@@ -682,7 +682,7 @@ func TestGetKMSInfo(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("GET", "/kms", http.NoBody)
 		resp, respBody := doRequest(t, app, req)
@@ -727,7 +727,7 @@ func TestGetKMSInfo(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("GET", "/kms", http.NoBody)
 		resp, respBody := doRequest(t, app, req)
@@ -780,7 +780,7 @@ func TestPutKMSAlg(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/alg", strings.NewReader(`ES512`))
 		req.Header.Set("Content-Type", "application/json")
@@ -809,7 +809,7 @@ func TestPutKMSAlg(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/alg", strings.NewReader(`INVALID-ALG`))
 		req.Header.Set("Content-Type", "application/json")
@@ -838,7 +838,7 @@ func TestPutKMSAlg(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/alg", strings.NewReader(`not json`))
 		req.Header.Set("Content-Type", "application/json")
@@ -867,7 +867,7 @@ func TestPutKMSAlg(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/alg", strings.NewReader(`ES512`))
 		req.Header.Set("Content-Type", "application/json")
@@ -908,7 +908,7 @@ func TestPutKMSRSAKeyLen(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/rsa-key-len", strings.NewReader(`4096`))
 		req.Header.Set("Content-Type", "application/json")
@@ -944,7 +944,7 @@ func TestPutKMSRSAKeyLen(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/rsa-key-len", strings.NewReader(`4096`))
 		req.Header.Set("Content-Type", "application/json")
@@ -972,7 +972,7 @@ func TestPutKMSRSAKeyLen(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/rsa-key-len", strings.NewReader(`"not a number"`))
 		req.Header.Set("Content-Type", "application/json")
@@ -1004,7 +1004,7 @@ func TestGetKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		initialConfig := kms.KeyRotationConfig{Enabled: true}
 		if err := storage.SetKeyRotation(store.KeyValue(), initialConfig); err != nil {
@@ -1043,7 +1043,7 @@ func TestGetKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("GET", "/kms/rotation", http.NoBody)
 		resp, bodyBytes := doRequest(t, app, req)
@@ -1072,7 +1072,7 @@ func TestPutKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		body := `{"enabled": true, "interval": 3600, "overlap": 600}`
 		req := httptest.NewRequest("PUT", "/kms/rotation", strings.NewReader(body))
@@ -1114,7 +1114,7 @@ func TestPutKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		body := `{"enabled": true}`
 		req := httptest.NewRequest("PUT", "/kms/rotation", strings.NewReader(body))
@@ -1142,7 +1142,7 @@ func TestPutKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PUT", "/kms/rotation", strings.NewReader(`not json`))
 		req.Header.Set("Content-Type", "application/json")
@@ -1172,7 +1172,7 @@ func TestPatchKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		// Set initial config
 		if err := storage.SetKeyRotation(store.KeyValue(), kms.KeyRotationConfig{Enabled: false}); err != nil {
@@ -1213,7 +1213,7 @@ func TestPatchKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		if err := storage.SetKeyRotation(store.KeyValue(), kms.KeyRotationConfig{Enabled: true}); err != nil {
 			t.Fatalf("Failed to set initial rotation config: %v", err)
@@ -1257,7 +1257,7 @@ func TestPatchKMSRotation(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("PATCH", "/kms/rotation", strings.NewReader(`{"enabled": true}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -1287,7 +1287,7 @@ func TestPostKMSRotateAll(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("POST", "/kms/rotate", http.NoBody)
 		resp, bodyBytes := doRequest(t, app, req)
@@ -1313,7 +1313,7 @@ func TestPostKMSRotateAll(t *testing.T) {
 				})
 			},
 		}
-		registerKeys(app, km, store.KeyValue(), backends)
+		registerKeys(app, km, store.KeyValue(), backends, "/entity-configuration/keys")
 
 		req := httptest.NewRequest("POST", "/kms/rotate", http.NoBody)
 		resp, bodyBytes := doRequest(t, app, req)

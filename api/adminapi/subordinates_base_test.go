@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-oidfed/lib/jwx"
@@ -69,17 +70,15 @@ func setupSubordinateBaseApp(t *testing.T) (*fiber.App, testBackends) {
 	backends := model.Backends{
 		Subordinates:      store.SubordinateStorage(),
 		SubordinateEvents: store.SubordinateEventsStorage(),
+		AuditLog:          store.AuditLogStorage(),
 		KV:                store.KeyValue(),
 		// Wrap operations in DB transactions using the storage's DB
 		Transaction: func(fn model.TransactionFunc) error {
-			// A real Transaction func would use gorm's Transaction, but since we
-			// just want a mock/test behavior, we can execute directly or simulate it.
-			// Implementing a full DB-based Tx func is hard without accessing s.db.
-			// For testing base routes directly, we just call fn()
 			return fn(
 				&model.Backends{
 					Subordinates:      store.SubordinateStorage(),
 					SubordinateEvents: store.SubordinateEventsStorage(),
+					AuditLog:          store.AuditLogStorage(),
 					KV:                store.KeyValue(),
 				},
 			)
@@ -87,10 +86,12 @@ func setupSubordinateBaseApp(t *testing.T) (*fiber.App, testBackends) {
 	}
 
 	app := fiber.New()
+	// These base-endpoint tests exercise the v1 subordinate history behavior.
+	app.Use(subordinateEventsMiddleware(true))
 
 	// Create a dummy fedEntity if needed, for statement previews.
 	// We pass nil for base handlers since they don't strictly use it.
-	registerSubordinatesBase(app, backends, nil)
+	registerSubordinatesBase(app, backends, nil, true)
 
 	return app, testBackends{
 		Backends: backends,
@@ -291,14 +292,6 @@ func TestPostSubordinates(t *testing.T) {
 				t.Errorf("Expected description 'A new subordinate', got %s", saved.Description)
 			}
 
-			// Verify event was created
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to query events: %v", err)
-			}
-			if len(events) != 1 || events[0].Type != model.EventTypeCreated {
-				t.Errorf("Expected 1 'Created' event, got: %+v", events)
-			}
 		},
 	)
 
@@ -552,21 +545,6 @@ func TestPutSubordinateByID(t *testing.T) {
 				t.Errorf("Expected at least 2 entity types, got %d", len(updated.SubordinateEntityTypes))
 			}
 
-			// Verify event was created
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to get events: %v", err)
-			}
-			foundUpdateEvent := false
-			for _, e := range events {
-				if e.Type == model.EventTypeUpdated {
-					foundUpdateEvent = true
-					break
-				}
-			}
-			if !foundUpdateEvent {
-				t.Errorf("Expected 'Updated' event to be recorded")
-			}
 		},
 	)
 
@@ -892,14 +870,6 @@ func TestDeleteSubordinateByID(t *testing.T) {
 			}
 			originalJWKSID := saved.JWKSID
 
-			// Create a mock event for this subordinate
-			backends.SubordinateEvents.Add(
-				model.SubordinateEvent{
-					SubordinateID: saved.ID,
-					Type:          model.EventTypeCreated,
-				},
-			)
-
 			req := httptest.NewRequest("DELETE", fmt.Sprintf("/subordinates/%d", saved.ID), http.NoBody)
 			resp, bodyBytes := doRequest(t, app, req)
 
@@ -912,12 +882,6 @@ func TestDeleteSubordinateByID(t *testing.T) {
 			}
 			if deleted != nil {
 				t.Errorf("Expected subordinate to be deleted, but it still exists")
-			}
-
-			// Verify events were deleted
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err == nil && len(events) > 0 {
-				t.Errorf("Expected subordinate events to be deleted, but found %d events", len(events))
 			}
 
 			// Verify JWKS was permanently deleted (to allow re-registration without FK constraints)
@@ -1184,24 +1148,6 @@ func TestUpdateSubordinateStatus(t *testing.T) {
 				t.Errorf("Expected status blocked, got %s", updated.Status)
 			}
 
-			// Verify StatusUpdated event
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to get events: %v", err)
-			}
-			foundEvent := false
-			for _, e := range events {
-				if e.Type == model.EventTypeStatusUpdated {
-					foundEvent = true
-					if e.Status == nil || *e.Status != "blocked" {
-						t.Errorf("Expected event status to be \"blocked\", got %v", e.Status)
-					}
-					break
-				}
-			}
-			if !foundEvent {
-				t.Errorf("Expected \"StatusUpdated\" event")
-			}
 		},
 	)
 
@@ -1301,270 +1247,258 @@ func TestUpdateSubordinateStatus(t *testing.T) {
 	)
 }
 
-// --- GET /subordinates/:subordinateID/history TESTS ---
+// --- PUT /subordinates/:subordinateID/status CAS TESTS ---
 
-func TestGetSubordinateHistory(t *testing.T) {
+func TestUpdateSubordinateStatusCAS(t *testing.T) {
 	t.Parallel()
-	t.Run(
-		"Success/Default", func(t *testing.T) {
-			t.Parallel()
-			app, backends := setupSubordinateBaseApp(t)
 
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{
-						EntityID: "https://history.example.org",
-						Status:   model.StatusPending,
-					},
+	// addPending subordinates a pending subordinate and returns its DB ID.
+	addPending := func(t *testing.T, app *fiber.App, backends testBackends, entityID string) uint {
+		t.Helper()
+		backends.Subordinates.Add(
+			model.ExtendedSubordinateInfo{
+				BasicSubordinateInfo: model.BasicSubordinateInfo{
+					EntityID: entityID,
+					Status:   model.StatusPending,
 				},
-			)
-			saved, err := backends.Subordinates.Get("https://history.example.org")
-			if err != nil {
-				t.Fatalf("Failed to get subordinate: %v", err)
-			}
-
-			// Create mock events
-			backends.SubordinateEvents.Add(
-				model.SubordinateEvent{
-					SubordinateID: saved.ID,
-					Type:          model.EventTypeCreated,
-				},
-			)
-			backends.SubordinateEvents.Add(
-				model.SubordinateEvent{
-					SubordinateID: saved.ID,
-					Type:          model.EventTypeStatusUpdated,
-					Status:        new("active"),
-				},
-			)
-
-			req := httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history", saved.ID), http.NoBody)
-			resp, body := doRequest(t, app, req)
-
-			requireStatus(t, resp, body, http.StatusOK)
-
-			var result struct {
-				Events     []eventResponse `json:"events"`
-				Pagination struct {
-					Total  int64 `json:"total"`
-					Limit  int   `json:"limit"`
-					Offset int   `json:"offset"`
-				} `json:"pagination"`
-			}
-			if err := json.Unmarshal(body, &result); err != nil {
-				t.Fatalf("Failed to parse response: %v", err)
-			}
-
-			if result.Pagination.Total != 2 {
-				t.Errorf("Expected total 2, got %d", result.Pagination.Total)
-			}
-			if len(result.Events) != 2 {
-				t.Errorf("Expected 2 events returned, got %d", len(result.Events))
-			}
-			if result.Pagination.Limit == 0 {
-				t.Errorf("Expected a default limit, got 0")
-			}
-		},
-	)
+			},
+		)
+		saved, err := backends.Subordinates.Get(entityID)
+		if err != nil {
+			t.Fatalf("Failed to get subordinate: %v", err)
+		}
+		return saved.ID
+	}
 
 	t.Run(
-		"Success/WithOpts", func(t *testing.T) {
+		"ExpectedStatusMatch", func(t *testing.T) {
 			t.Parallel()
 			app, backends := setupSubordinateBaseApp(t)
+			id := addPending(t, app, backends, "https://cas-match.example.org")
 
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{
-						EntityID: "https://history-opts.example.org",
-						Status:   model.StatusPending,
-					},
-				},
-			)
-			saved, err := backends.Subordinates.Get("https://history-opts.example.org")
-			if err != nil {
-				t.Fatalf("Failed to get subordinate: %v", err)
-			}
-
-			backends.SubordinateEvents.Add(
-				model.SubordinateEvent{
-					SubordinateID: saved.ID,
-					Type:          model.EventTypeCreated,
-				},
-			)
-			backends.SubordinateEvents.Add(
-				model.SubordinateEvent{
-					SubordinateID: saved.ID,
-					Type:          model.EventTypeUpdated,
-				},
-			)
-
-			// Query for limit=1, offset=1 (should return only the older/newer event depending on DB order)
 			req := httptest.NewRequest(
-				"GET", fmt.Sprintf("/subordinates/%d/history?limit=1&offset=1&type=updated", saved.ID), http.NoBody,
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+				strings.NewReader(`{"status":"blocked","expected_status":"pending"}`),
 			)
-			resp, body := doRequest(t, app, req)
-
-			requireStatus(t, resp, body, http.StatusOK)
-
-			var result struct {
-				Events     []eventResponse `json:"events"`
-				Pagination struct {
-					Total  int64 `json:"total"`
-					Limit  int   `json:"limit"`
-					Offset int   `json:"offset"`
-				} `json:"pagination"`
-			}
-			if err := json.Unmarshal(body, &result); err != nil {
-				t.Fatalf("Failed to parse response: %v", err)
-			}
-
-			if result.Pagination.Limit != 1 {
-				t.Errorf("Expected limit 1, got %d", result.Pagination.Limit)
-			}
-			if result.Pagination.Offset != 1 {
-				t.Errorf("Expected offset 1, got %d", result.Pagination.Offset)
-			}
-		},
-	)
-
-	t.Run(
-		"NotFound", func(t *testing.T) {
-			t.Parallel()
-			app, _ := setupSubordinateBaseApp(t)
-
-			req := httptest.NewRequest("GET", "/subordinates/9999/history", http.NoBody)
+			req.Header.Set("Content-Type", "application/json")
 			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
 
-			assertStatus(t, resp, bodyBytes, http.StatusNotFound)
-		},
-	)
-
-	t.Run(
-		"InvalidQuery", func(t *testing.T) {
-			t.Parallel()
-			app, backends := setupSubordinateBaseApp(t)
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{
-						EntityID: "https://bad-query.example.org",
-					},
-				},
-			)
-			saved, err := backends.Subordinates.Get("https://bad-query.example.org")
+			updated, err := backends.Subordinates.Get("https://cas-match.example.org")
 			if err != nil {
 				t.Fatalf("Failed to get subordinate: %v", err)
 			}
-
-			req := httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history?limit=abc", saved.ID), http.NoBody)
-			resp, respBody := doRequest(t, app, req)
-
-			assertErrorResponse(t, resp, respBody, http.StatusBadRequest, "invalid_request")
-		},
-	)
-
-	t.Run(
-		"InvalidLimit_Negative", func(t *testing.T) {
-			t.Parallel()
-			app, backends := setupSubordinateBaseApp(t)
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://limit-neg.example.org"},
-				},
-			)
-			saved, _ := backends.Subordinates.Get("https://limit-neg.example.org")
-
-			req := httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history?limit=-1", saved.ID), http.NoBody)
-			resp, respBody := doRequest(t, app, req)
-
-			requireStatus(t, resp, respBody, http.StatusOK)
-
-			var result struct {
-				Events     []eventResponse `json:"events"`
-				Pagination struct {
-					Total  int64 `json:"total"`
-					Limit  int   `json:"limit"`
-					Offset int   `json:"offset"`
-				} `json:"pagination"`
-			}
-			if err := json.Unmarshal(respBody, &result); err != nil {
-				t.Fatalf("Failed to parse response: %v", err)
-			}
-
-			if result.Pagination.Limit != 50 {
-				t.Errorf("Expected limit to normalize to 50, got %d", result.Pagination.Limit)
+			if updated.Status != model.StatusBlocked {
+				t.Errorf("Expected status blocked, got %s", updated.Status)
 			}
 		},
 	)
 
 	t.Run(
-		"InvalidOffset_TooLarge", func(t *testing.T) {
+		"ExpectedStatusMismatch", func(t *testing.T) {
 			t.Parallel()
 			app, backends := setupSubordinateBaseApp(t)
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://offset-large.example.org"},
-				},
-			)
-			saved, _ := backends.Subordinates.Get("https://offset-large.example.org")
+			id := addPending(t, app, backends, "https://cas-mismatch.example.org")
 
 			req := httptest.NewRequest(
-				"GET", fmt.Sprintf("/subordinates/%d/history?offset=999999999", saved.ID), http.NoBody,
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+				strings.NewReader(`{"status":"blocked","expected_status":"active"}`),
 			)
+			req.Header.Set("Content-Type", "application/json")
 			resp, respBody := doRequest(t, app, req)
+			assertErrorResponse(t, resp, respBody, http.StatusConflict, "invalid_request")
 
-			requireStatus(t, resp, respBody, http.StatusOK)
-
-			var result struct {
-				Events     []eventResponse `json:"events"`
-				Pagination struct {
-					Total  int64 `json:"total"`
-					Limit  int   `json:"limit"`
-					Offset int   `json:"offset"`
-				} `json:"pagination"`
+			// Nothing may have been written.
+			updated, err := backends.Subordinates.Get("https://cas-mismatch.example.org")
+			if err != nil {
+				t.Fatalf("Failed to get subordinate: %v", err)
 			}
-			if err := json.Unmarshal(respBody, &result); err != nil {
-				t.Fatalf("Failed to parse response: %v", err)
-			}
-
-			if len(result.Events) != 0 {
-				t.Errorf("Expected empty events array, got %d", len(result.Events))
+			if updated.Status != model.StatusPending {
+				t.Errorf("Expected status unchanged (pending), got %s", updated.Status)
 			}
 		},
 	)
 
 	t.Run(
-		"InvalidFrom_Unparseable", func(t *testing.T) {
+		"LegacyPlainTextStillWorks", func(t *testing.T) {
 			t.Parallel()
 			app, backends := setupSubordinateBaseApp(t)
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://from-abc.example.org"},
-				},
+			id := addPending(t, app, backends, "https://cas-plain.example.org")
+
+			req := httptest.NewRequest(
+				"PUT", fmt.Sprintf("/subordinates/%d/status", id), strings.NewReader("blocked"),
 			)
-			saved, _ := backends.Subordinates.Get("https://from-abc.example.org")
+			req.Header.Set("Content-Type", "text/plain")
+			resp, bodyBytes := doRequest(t, app, req)
+			requireStatus(t, resp, bodyBytes, http.StatusOK)
 
-			req := httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history?from=abc", saved.ID), http.NoBody)
-			resp, respBody := doRequest(t, app, req)
-
-			assertErrorResponse(t, resp, respBody, http.StatusBadRequest, "invalid_request")
+			updated, err := backends.Subordinates.Get("https://cas-plain.example.org")
+			if err != nil {
+				t.Fatalf("Failed to get subordinate: %v", err)
+			}
+			if updated.Status != model.StatusBlocked {
+				t.Errorf("Expected status blocked, got %s", updated.Status)
+			}
 		},
 	)
+}
 
-	t.Run(
-		"InvalidTo_Unparseable", func(t *testing.T) {
-			t.Parallel()
-			app, backends := setupSubordinateBaseApp(t)
-			backends.Subordinates.Add(
-				model.ExtendedSubordinateInfo{
-					BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: "https://to-abc.example.org"},
-				},
-			)
-			saved, _ := backends.Subordinates.Get("https://to-abc.example.org")
+// --- PUT /subordinates/:subordinateID/status CONCURRENCY ---
 
-			req := httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history?to=abc", saved.ID), http.NoBody)
-			resp, respBody := doRequest(t, app, req)
-
-			assertErrorResponse(t, resp, respBody, http.StatusBadRequest, "invalid_request")
+// addSubordinateForStatusTest adds a subordinate and returns its DB id.
+func addSubordinateForStatusTest(t *testing.T, backends model.Backends, entityID string, status model.Status) uint {
+	t.Helper()
+	if err := backends.Subordinates.Add(
+		model.ExtendedSubordinateInfo{
+			BasicSubordinateInfo: model.BasicSubordinateInfo{EntityID: entityID, Status: status},
 		},
+	); err != nil {
+		t.Fatalf("Failed to add subordinate: %v", err)
+	}
+	saved, err := backends.Subordinates.Get(entityID)
+	if err != nil {
+		t.Fatalf("Failed to get subordinate: %v", err)
+	}
+	return saved.ID
+}
+
+// TestUpdateSubordinateStatusConcurrent starts two overlapping conditional
+// changes from the same status on a file-backed SQLite database: exactly one
+// succeeds, the other is answered 409, never a lock error, and the status is
+// the winner's.
+func TestUpdateSubordinateStatusConcurrent(t *testing.T) {
+	t.Parallel()
+	store, err := storage.NewStorage(storage.Config{Driver: storage.DriverSQLite, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Failed to create storage: %v", err)
+	}
+	backends, err := store.Backends(storage.JTIStorageDB)
+	if err != nil {
+		t.Fatalf("Failed to create backends: %v", err)
+	}
+	app := fiber.New()
+	registerSubordinatesBase(app, backends, nil, false)
+
+	for i := range 10 {
+		entityID := fmt.Sprintf("https://race%d.example.org", i)
+		id := addSubordinateForStatusTest(t, backends, entityID, model.StatusPending)
+		targets := []string{"blocked", "inactive"}
+		codes := make([]int, len(targets))
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for j, target := range targets {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				req := httptest.NewRequest(
+					"PUT", fmt.Sprintf("/subordinates/%d/status", id),
+					strings.NewReader(fmt.Sprintf(`{"status":%q,"expected_status":"pending"}`, target)),
+				)
+				req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+				resp, err := app.Test(req, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
+				if err != nil {
+					codes[j] = -1
+					return
+				}
+				resp.Body.Close()
+				codes[j] = resp.StatusCode
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		winner := -1
+		for j, code := range codes {
+			switch code {
+			case http.StatusOK:
+				if winner != -1 {
+					t.Fatalf("round %d: both changes succeeded", i)
+				}
+				winner = j
+			case http.StatusConflict:
+			default:
+				t.Fatalf("round %d: unexpected status %d (codes %v)", i, code, codes)
+			}
+		}
+		if winner == -1 {
+			t.Fatalf("round %d: no change succeeded (codes %v)", i, codes)
+		}
+		saved, _ := backends.Subordinates.Get(entityID)
+		if saved.Status.String() != targets[winner] {
+			t.Errorf("round %d: status = %s, want %s", i, saved.Status, targets[winner])
+		}
+	}
+}
+
+// TestSubordinateHistory verifies the v1 subordinate history endpoint: a
+// mutation records an event in the legacy subordinate event log, and GET
+// /subordinates/{id}/history returns it (v1 old behavior).
+func TestSubordinateHistory(t *testing.T) {
+	t.Parallel()
+	app, backends := setupSubordinateBaseApp(t)
+
+	// Create a subordinate via the API — this records a "created" event.
+	req := httptest.NewRequest(
+		"POST", "/subordinates",
+		strings.NewReader(`{"entity_id":"https://history.example.org","status":"pending"}`),
 	)
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body := doRequest(t, app, req)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d: %s", resp.StatusCode, body)
+	}
+	var created model.ExtendedSubordinateInfo
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("parse create: %v", err)
+	}
+
+	// A status change records a "status_updated" event too.
+	req = httptest.NewRequest(
+		"PUT", fmt.Sprintf("/subordinates/%d/status", created.ID),
+		strings.NewReader(`{"status":"blocked"}`),
+	)
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	if resp, _ := doRequest(t, app, req); resp.StatusCode != http.StatusOK {
+		t.Fatalf("status update status = %d", resp.StatusCode)
+	}
+
+	// GET history: newest first, both events present.
+	histResp, histBody := doRequest(
+		t, app, httptest.NewRequest("GET", fmt.Sprintf("/subordinates/%d/history", created.ID), http.NoBody),
+	)
+	if histResp.StatusCode != http.StatusOK {
+		t.Fatalf("history status = %d: %s", histResp.StatusCode, histBody)
+	}
+	var hist struct {
+		Events     []eventResponse `json:"events"`
+		Pagination struct {
+			Total int64 `json:"total"`
+		} `json:"pagination"`
+	}
+	if err := json.Unmarshal(histBody, &hist); err != nil {
+		t.Fatalf("parse history: %v", err)
+	}
+	if hist.Pagination.Total != 2 || len(hist.Events) != 2 {
+		t.Fatalf("history total = %d, events = %d, want 2/2", hist.Pagination.Total, len(hist.Events))
+	}
+	if hist.Events[0].Type != model.EventTypeStatusUpdated {
+		t.Errorf("newest event type = %q, want status_updated", hist.Events[0].Type)
+	}
+	if hist.Events[1].Type != model.EventTypeCreated {
+		t.Errorf("oldest event type = %q, want created", hist.Events[1].Type)
+	}
+
+	// Deleting the subordinate cascades its events.
+	req = httptest.NewRequest("DELETE", fmt.Sprintf("/subordinates/%d", created.ID), http.NoBody)
+	if resp, _ := doRequest(t, app, req); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete status = %d", resp.StatusCode)
+	}
+	events, _, err := backends.SubordinateEvents.GetBySubordinateID(created.ID, model.EventQueryOpts{})
+	if err != nil {
+		t.Fatalf("get events after delete: %v", err)
+	}
+	if len(events) != 0 {
+		t.Errorf("events after delete = %d, want 0 (cascade)", len(events))
+	}
 }

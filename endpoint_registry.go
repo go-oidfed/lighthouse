@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -165,15 +166,36 @@ func (r *EndpointRegistry) legacyEntries() []*legacyEntry {
 
 // HasEndpoint reports whether an endpoint of the given type is registered.
 func (fed *LightHouse) HasEndpoint(t model.FederationEndpointType) bool {
-	if fed.endpointRegistry == nil {
+	registry := fed.EndpointRegistry()
+	if registry == nil {
 		return false
 	}
-	return fed.endpointRegistry.lookupByType(t) != nil
+	return registry.lookupByType(t) != nil
+}
+
+// CanIssueTrustMarks reports whether lighthouse itself can issue trust marks:
+// the trust mark endpoint is enabled (registered). This is about the
+// instance's issuance capability, not about externally registered trust mark
+// issuers.
+func (fed *LightHouse) CanIssueTrustMarks() bool {
+	return fed.HasEndpoint(model.EndpointTypeTrustMark)
 }
 
 // EndpointRegistry returns the endpoint registry (for testing/inspection).
 func (fed *LightHouse) EndpointRegistry() *EndpointRegistry {
+	fed.endpointsMu.RLock()
+	defer fed.endpointsMu.RUnlock()
 	return fed.endpointRegistry
+}
+
+// federationMetadata returns a copy of the federation entity metadata
+// published for the registered endpoints.
+func (fed *LightHouse) federationMetadata() oidfed.FederationEntityMetadata {
+	fed.endpointsMu.RLock()
+	defer fed.endpointsMu.RUnlock()
+	m := fed.fedMetadata
+	m.Extra = maps.Clone(m.Extra)
+	return m
 }
 
 // ReloadEndpointsFromDB clears the endpoint registry and reloads all
@@ -183,10 +205,16 @@ func (fed *LightHouse) EndpointRegistry() *EndpointRegistry {
 //
 // Old endpoint paths that were renamed, deleted, or disabled are kept alive
 // in the legacy map for one entity configuration lifetime so clients holding
-// a cached entity configuration can still reach them.
+// a cached entity configuration can still reach them, unless the endpoint
+// now requires authentication and the old one did not.
+//
+// The registry and the federation metadata are rebuilt together while
+// holding endpointsMu, so requests and the entity configuration never see a
+// partially loaded or mismatched state, and concurrent reloads are
+// serialised.
 func (fed *LightHouse) ReloadEndpointsFromDB() error {
-	// Stop existing background services.
-	fed.stopBackgroundServices()
+	fed.endpointsMu.Lock()
+	defer fed.endpointsMu.Unlock()
 
 	// Snapshot the old registry's active and legacy entries before
 	// replacing it, so we can compute which old paths need a grace period.
@@ -198,14 +226,43 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		oldLegacy = oldRegistry.legacyEntries()
 	}
 
-	// Build a new registry in a temporary variable, then swap atomically.
-	// This avoids serving from a partially-populated registry.
+	// Keep the old background services running until the rebuilt endpoints
+	// load successfully, so a failed reload does not leave them stopped.
+	oldBackgroundStops := fed.backgroundStops
+	oldProactiveResolver := fed.proactiveResolver
+	fed.backgroundStops = nil
+	fed.proactiveResolver = nil
+	oldEnrollChecker := fed.enrollCheckerSnapshot()
+	fed.setEnrollChecker(nil)
+	var oldTrustMarkEndpoint string
+	if fed.trustMarkConfigProvider != nil {
+		oldTrustMarkEndpoint = fed.trustMarkConfigProvider.TrustMarkEndpoint()
+		fed.trustMarkConfigProvider.SetTrustMarkEndpoint("")
+	}
+
+	// Build a new registry and federation metadata from scratch, so that
+	// endpoints that were deleted or failed to load are no longer
+	// advertised, and auth methods of endpoints whose auth was turned off
+	// are cleared.
+	oldMetadata := fed.fedMetadata
 	fed.endpointRegistry = NewEndpointRegistry()
-	if err := fed.LoadEndpointsFromDB(); err != nil {
-		// On error, restore the old registry.
+	fed.fedMetadata = oidfed.FederationEntityMetadata{}
+	if err := fed.loadEndpointsFromDB(); err != nil {
+		// On error, stop services started by the failed load and restore the
+		// old registry and all state that was rebuilt.
+		fed.stopBackgroundServices()
 		fed.endpointRegistry = oldRegistry
+		fed.fedMetadata = oldMetadata
+		fed.backgroundStops = oldBackgroundStops
+		fed.proactiveResolver = oldProactiveResolver
+		fed.setEnrollChecker(oldEnrollChecker)
+		if fed.trustMarkConfigProvider != nil {
+			fed.trustMarkConfigProvider.SetTrustMarkEndpoint(oldTrustMarkEndpoint)
+		}
 		return err
 	}
+	// The rebuilt endpoints and their services are live; stop the old ones.
+	stopBackgroundServices(oldBackgroundStops)
 
 	// Compute legacy entries: keep old paths alive for one entity
 	// configuration lifetime when they were renamed, deleted, or disabled.
@@ -220,6 +277,9 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		newEP := newRegistry.lookupByType(oldEP.Type)
 		if newEP != nil && newEP.Path == oldEP.Path {
 			continue // same path, still active — no legacy needed
+		}
+		if fed.weakerThanConfigured(oldEP) {
+			continue // auth was turned on: do not keep serving without it
 		}
 		// Old path is gone or changed — keep it alive.
 		newRegistry.registerLegacy(oldEP, now.Add(gracePeriod))
@@ -239,12 +299,25 @@ func (fed *LightHouse) ReloadEndpointsFromDB() error {
 		if newRegistry.lookup(le.ep.Path) != nil {
 			continue // path is now active, don't shadow it
 		}
+		if fed.weakerThanConfigured(le.ep) {
+			continue
+		}
 		newRegistry.registerLegacy(le.ep, le.expiresAt)
 	}
 
 	// Invalidate entity configuration cache so published metadata updates.
 	_ = cache.Delete(internal.CacheKeyEntityConfiguration)
 	return nil
+}
+
+// weakerThanConfigured reports whether ep serves without authentication while
+// the endpoint of its type is now configured with authentication enabled.
+func (fed *LightHouse) weakerThanConfigured(ep *registeredEndpoint) bool {
+	if ep.Auth != nil || fed.storages.FederationEndpoints == nil {
+		return false
+	}
+	row, err := fed.storages.FederationEndpoints.GetByType(ep.Type)
+	return err == nil && row.AuthEnabled
 }
 
 // entityConfigurationLifetime returns the configured entity configuration
@@ -259,10 +332,60 @@ func (fed *LightHouse) entityConfigurationLifetime() time.Duration {
 
 // stopBackgroundServices stops all running background service goroutines.
 func (fed *LightHouse) stopBackgroundServices() {
-	for _, stop := range fed.backgroundStops {
+	stopBackgroundServices(fed.backgroundStops)
+	fed.backgroundStops = nil
+	// Drop the reference to the stopped resolver so the next reload does not
+	// feed a stopped one.
+	fed.proactiveResolver = nil
+}
+
+func stopBackgroundServices(stops []func()) {
+	for _, stop := range stops {
 		stop()
 	}
-	fed.backgroundStops = nil
+}
+
+// enrollCheckerSnapshot returns the configured enroll entity checker.
+func (fed *LightHouse) enrollCheckerSnapshot() EntityChecker {
+	fed.enrollCheckerMu.RLock()
+	defer fed.enrollCheckerMu.RUnlock()
+	return fed.enrollChecker
+}
+
+// setEnrollChecker replaces the configured enroll entity checker.
+func (fed *LightHouse) setEnrollChecker(checker EntityChecker) {
+	fed.enrollCheckerMu.Lock()
+	defer fed.enrollCheckerMu.Unlock()
+	fed.enrollChecker = checker
+}
+
+// newPeriodicEntityCollector builds the background periodic entity collector
+// for a collection endpoint config. handler is the proactive resolver fed
+// with discovered entities; it may be nil (proactive resolution disabled), in
+// which case Handler is left as a nil interface so the collector runs without
+// a feed.
+func newPeriodicEntityCollector(cfg model.CollectionDBConfigJSON, handler *oidfed.ProactiveResolver) *oidfed.PeriodicEntityCollector {
+	pec := &oidfed.PeriodicEntityCollector{
+		Collector: &oidfed.SimpleEntityCollector{
+			DisableSubordinateCollectionEndpoints: cfg.DisableDelegatedCollection,
+		},
+		TrustAnchors: cfg.AllowedTrustAnchors,
+		Interval:     time.Duration(cfg.IntervalSeconds) * time.Second,
+		Concurrency:  cfg.ConcurrencyLimit,
+	}
+	// Assign only when non-nil: a nil *ProactiveResolver stored in the
+	// EntityObserver interface is non-nil to the lib's `Handler != nil`
+	// guard and would panic in OnDiscoveredEntities.
+	if handler != nil {
+		pec.Handler = handler
+	}
+	if cfg.PaginationLimit > 0 {
+		pec.SortEntitiesComparisonFunc = func(a, b *oidfed.CollectedEntity) int {
+			return strings.Compare(a.EntityID, b.EntityID)
+		}
+		pec.PagingLimit = cfg.PaginationLimit
+	}
+	return pec
 }
 
 // startBackgroundServicesForEndpoints starts background services (periodic
@@ -277,6 +400,11 @@ func (fed *LightHouse) startBackgroundServicesForEndpoints() {
 		log.Error().Err(err).Msg("failed to list endpoints for background services")
 		return
 	}
+	// feederReady is true when at least one periodic entity collector that can
+	// actually discover entities was started. It is what feeds the proactive
+	// resolver (PeriodicEntityCollector.Handler); without it the resolve cache
+	// is never populated and every request falls back to live resolution.
+	feederReady := false
 	for _, ep := range endpoints {
 		if ep.Path == nil || *ep.Path == "" {
 			continue
@@ -291,22 +419,23 @@ func (fed *LightHouse) startBackgroundServicesForEndpoints() {
 				}
 			}
 			if cfg.IntervalSeconds > 0 {
-				pec := &oidfed.PeriodicEntityCollector{
-					TrustAnchors: cfg.AllowedTrustAnchors,
-					Interval:     time.Duration(cfg.IntervalSeconds) * time.Second,
-					Concurrency:  cfg.ConcurrencyLimit,
-				}
-				if cfg.PaginationLimit > 0 {
-					pec.SortEntitiesComparisonFunc = func(a, b *oidfed.CollectedEntity) int {
-						return strings.Compare(a.EntityID, b.EntityID)
-					}
-					pec.PagingLimit = cfg.PaginationLimit
-				}
+				pec := newPeriodicEntityCollector(cfg, fed.proactiveResolver)
 				pec.Start()
 				fed.backgroundStops = append(fed.backgroundStops, pec.Stop)
 				log.Info().Dur("interval", pec.Interval).Msg("Started periodic entity collector")
+				if len(pec.TrustAnchors) > 0 {
+					feederReady = true
+				}
 			}
 		}
+	}
+	// A proactive resolver with no feeder is a silent no-op: warn so the
+	// misconfiguration is visible instead of the cache staying empty forever.
+	if fed.proactiveResolver != nil && !feederReady {
+		log.Warn().
+			Msg("proactive resolver is enabled but no periodic entity collection feeds it " +
+				"(an entity collection endpoint with interval_seconds > 0 and allowed trust anchors " +
+				"is required); the resolve cache will never populate and requests fall back to live resolution")
 	}
 }
 
@@ -345,16 +474,17 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 
 	// Skip well-known and admin paths — they have their own routes.
 	if path == oidfedconst.FederationSuffix ||
-		len(path) >= len("/api/v1/admin") && path[:len("/api/v1/admin")] == "/api/v1/admin" {
+		strings.HasPrefix(path, "/api/v1/admin") || strings.HasPrefix(path, "/api/admin/v2") {
 		return ctx.Next()
 	}
 
-	ep := fed.endpointRegistry.lookup(path)
+	registry := fed.EndpointRegistry()
+	ep := registry.lookup(path)
 	if ep == nil {
 		// Fall back to legacy paths: old endpoint locations kept alive
 		// for one entity configuration lifetime after a path change or
 		// deletion.
-		ep = fed.endpointRegistry.lookupLegacy(path)
+		ep = registry.lookupLegacy(path)
 	}
 	if ep == nil {
 		return ctx.Status(fiber.StatusNotFound).JSON(
@@ -391,6 +521,13 @@ func (fed *LightHouse) dispatch(ctx fiber.Ctx) error {
 // registers them via the Add*Endpoint methods. This replaces the config-file
 // based registerEndpoints when endpoints are DB-managed.
 func (fed *LightHouse) LoadEndpointsFromDB() error {
+	fed.endpointsMu.Lock()
+	defer fed.endpointsMu.Unlock()
+	return fed.loadEndpointsFromDB()
+}
+
+// loadEndpointsFromDB is LoadEndpointsFromDB; the caller holds endpointsMu.
+func (fed *LightHouse) loadEndpointsFromDB() error {
 	if fed.storages.FederationEndpoints == nil {
 		return nil
 	}
@@ -459,11 +596,11 @@ func (fed *LightHouse) loadEndpointFromDB(ep *model.FederationEndpoint) error {
 		if cfg.ProactiveResolver != nil && cfg.ProactiveResolver.Enabled {
 			proactiveResolver = &oidfed.ProactiveResolver{
 				EntityID: fed.FederationEntity.EntityID(),
-				Store: oidfed.ResolveStore{
-					BaseDir:   cfg.ProactiveResolver.ResponseStorageDir,
-					StoreJWT:  cfg.ProactiveResolver.ResponseStorageStoreJWT,
-					StoreJSON: cfg.ProactiveResolver.ResponseStorageStoreJSON,
-				},
+				Store: storage.NewProactiveResolveStore(
+					fed.storages.DB,
+					cfg.ProactiveResolver.ResponseStorageStoreJSON,
+					cfg.ProactiveResolver.ResponseStorageStoreJWT,
+				),
 				Signer:      fed.ResolveResponseSigner(),
 				RefreshLead: time.Duration(cfg.GracePeriodSeconds) * time.Second,
 				Concurrency: cfg.ProactiveResolver.ConcurrencyLimit,
@@ -471,6 +608,7 @@ func (fed *LightHouse) loadEndpointFromDB(ep *model.FederationEndpoint) error {
 			}
 			proactiveResolver.Start()
 			fed.backgroundStops = append(fed.backgroundStops, proactiveResolver.Stop)
+			fed.proactiveResolver = proactiveResolver
 		}
 		return fed.AddResolveEndpoint(endpointConf, allowedTAs, proactiveResolver)
 

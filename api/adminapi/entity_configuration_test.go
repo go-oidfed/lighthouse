@@ -16,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"gorm.io/datatypes"
 
+	"github.com/go-oidfed/lighthouse/storage"
 	smodel "github.com/go-oidfed/lighthouse/storage/model"
 )
 
@@ -131,7 +132,10 @@ func setupEntityConfigTestApp(
 	kv smodel.KeyValueStore,
 ) *fiber.App {
 	app := fiber.New()
-	registerEntityConfiguration(app, claims, kv, fedEntity)
+	tmStore := &mockPublishedTrustMarksStore{
+		listFn: func() ([]smodel.PublishedTrustMark, error) { return nil, nil },
+	}
+	registerEntityConfiguration(app, claims, kv, fedEntity, tmStore, true)
 	return app
 }
 
@@ -2344,4 +2348,221 @@ func TestDeleteMetadataEntityType(t *testing.T) {
 			requireStatus(t, resp, bodyBytes, 500)
 		},
 	)
+}
+
+// TestEntityConfigurationConfigAggregate exercises the v2
+// /entity-configuration/config aggregate: GET assembles the per-piece
+// settings, PUT replaces holistically (and round-trips with the granular
+// routes), PATCH merge-updates metadata recursively, DELETE resets to defaults.
+func TestEntityConfigurationConfigAggregate(t *testing.T) {
+	t.Parallel()
+	app := setupV1V2App(t)
+	base := "/api/admin/v2/entity-configuration/config"
+
+	// Fresh: defaults.
+	resp, body := doRequest(t, app, httptest.NewRequest("GET", base, nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var got entityConfigConfig
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse GET: %v", err)
+	}
+	if got.Lifetime != int64(storage.DefaultEntityConfigurationLifetime.Seconds()) {
+		t.Errorf("default lifetime = %d, want %d", got.Lifetime, int64(storage.DefaultEntityConfigurationLifetime.Seconds()))
+	}
+	if len(got.AdditionalClaims) != 0 || len(got.Crit) != 0 || len(got.Metadata) != 0 {
+		t.Errorf("default config must be empty besides lifetime: %+v", got)
+	}
+
+	// PUT: full replacement with lifetime + claims + crit + metadata.
+	putBody := `{"lifetime":3600,"additional_claims":{"org_name":"ACME","scope":["openid","email"]},"crit":["org_name"],"metadata":{"federation_entity":{"org_name":"ACME","contacts":["admin@example.org"]}}}`
+	req := httptest.NewRequest("PUT", base, strings.NewReader(putBody))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse PUT: %v", err)
+	}
+	if got.Lifetime != 3600 {
+		t.Errorf("PUT lifetime = %d, want 3600", got.Lifetime)
+	}
+	if got.AdditionalClaims["org_name"] != "ACME" {
+		t.Errorf("PUT additional_claims.org_name = %v", got.AdditionalClaims["org_name"])
+	}
+	if len(got.Crit) != 1 || got.Crit[0] != "org_name" {
+		t.Errorf("PUT crit = %v, want [org_name]", got.Crit)
+	}
+	if string(got.Metadata["federation_entity"]["org_name"]) != `"ACME"` {
+		t.Errorf("PUT metadata org_name = %s", got.Metadata["federation_entity"]["org_name"])
+	}
+
+	// Round-trip: the granular metadata + additional-claims routes see the same.
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/metadata", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var meta map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &meta); err != nil {
+		t.Fatalf("parse granular metadata: %v", err)
+	}
+	if string(meta["federation_entity"]["contacts"]) != `["admin@example.org"]` {
+		t.Errorf("granular metadata contacts = %s", meta["federation_entity"]["contacts"])
+	}
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/v1/admin/entity-configuration/additional-claims", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var claims []smodel.EntityConfigurationAdditionalClaim
+	if err := json.Unmarshal(body, &claims); err != nil {
+		t.Fatalf("parse granular claims: %v", err)
+	}
+	if len(claims) != 2 {
+		t.Errorf("granular claims count = %d, want 2", len(claims))
+	}
+
+	// PATCH: merge metadata recursively (preserve org_name contacts, add display_name).
+	patchBody := `{"metadata":{"federation_entity":{"display_name":"ACME Inc"}}}`
+	req = httptest.NewRequest("PATCH", base, strings.NewReader(patchBody))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("parse PATCH: %v", err)
+	}
+	fe := got.Metadata["federation_entity"]
+	if _, ok := fe["org_name"]; !ok {
+		t.Errorf("PATCH metadata lost org_name (must merge), got %s", body)
+	}
+	if string(fe["display_name"]) != `"ACME Inc"` {
+		t.Errorf("PATCH metadata display_name = %s", fe["display_name"])
+	}
+
+	// DELETE: reset to defaults.
+	resp, body = doRequest(t, app, httptest.NewRequest("DELETE", base, nil))
+	requireStatus(t, resp, body, http.StatusNoContent)
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", base, nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var gotAfter entityConfigConfig
+	if err := json.Unmarshal(body, &gotAfter); err != nil {
+		t.Fatalf("parse GET after delete: %v", err)
+	}
+	if gotAfter.Lifetime != int64(storage.DefaultEntityConfigurationLifetime.Seconds()) {
+		t.Errorf("post-delete lifetime = %d, want default", gotAfter.Lifetime)
+	}
+	if len(gotAfter.AdditionalClaims) != 0 || len(gotAfter.Metadata) != 0 {
+		t.Errorf("post-delete config must be defaults: %+v", gotAfter)
+	}
+}
+
+// TestReplaceTrustMarksKeepsUnchanged verifies that reconciling the published
+// trust mark set keeps unchanged rows untouched (same id and updated_at), so an
+// unrelated entity configuration edit (e.g. a metadata change) does not bump
+// every trust mark's updated_at and show phantom diffs in the audit log.
+func TestReplaceTrustMarksKeepsUnchanged(t *testing.T) {
+	t.Parallel()
+	store := newTestStorage(t)
+	backends, err := store.Backends("")
+	if err != nil {
+		t.Fatalf("backends: %v", err)
+	}
+	tm := backends.PublishedTrustMarks
+	h := &ecConfigHandlers{trustMarks: tm}
+
+	seed, err := tm.Create(smodel.AddTrustMark{
+		TrustMarkType:   "https://example.org/tm/op",
+		TrustMarkIssuer: "https://issuer.example.org",
+	})
+	if err != nil {
+		t.Fatalf("seed trust mark: %v", err)
+	}
+
+	// Reconcile with identical content: the row must be untouched (same id and updated_at).
+	if err := h.replaceTrustMarks([]smodel.PublishedTrustMark{*seed}); err != nil {
+		t.Fatalf("reconcile unchanged: %v", err)
+	}
+	got, err := tm.List()
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("row count = %d, want 1", len(got))
+	}
+	if got[0].ID != seed.ID {
+		t.Errorf("unchanged row id = %d, want %d (recreated)", got[0].ID, seed.ID)
+	}
+	if got[0].UpdatedAt != seed.UpdatedAt {
+		t.Errorf("unchanged row updated_at = %d, want %d (bumped)", got[0].UpdatedAt, seed.UpdatedAt)
+	}
+
+	// A real change updates in place (same id, new content).
+	changed := *seed
+	changed.Refresh = true
+	if err := h.replaceTrustMarks([]smodel.PublishedTrustMark{changed}); err != nil {
+		t.Fatalf("reconcile changed: %v", err)
+	}
+	got, _ = tm.List()
+	if len(got) != 1 {
+		t.Fatalf("row count after change = %d, want 1", len(got))
+	}
+	if got[0].ID != seed.ID {
+		t.Errorf("changed row id = %d, want %d", got[0].ID, seed.ID)
+	}
+	if !got[0].Refresh {
+		t.Errorf("changed row refresh not persisted")
+	}
+
+	// Removing it clears the set.
+	if err := h.replaceTrustMarks(nil); err != nil {
+		t.Fatalf("reconcile remove: %v", err)
+	}
+	got, _ = tm.List()
+	if len(got) != 0 {
+		t.Errorf("row count after remove = %d, want 0", len(got))
+	}
+}
+
+// TestEntityConfigConfigPatchAuditSnapshot verifies that a PATCH to the entity
+// configuration aggregate captures the real before/after in the audit log: the
+// before snapshot must hold the pre-change values (not be aliased to the
+// patched document), so the audit diff shows the actual change.
+func TestEntityConfigConfigPatchAuditSnapshot(t *testing.T) {
+	t.Parallel()
+	app := setupV1V2App(t)
+	base := "/api/admin/v2/entity-configuration/config"
+
+	put := `{"metadata":{"federation_entity":{"organization_name":"Old Org"}}}`
+	req := httptest.NewRequest("PUT", base, strings.NewReader(put))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body := doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+
+	patch := `{"metadata":{"federation_entity":{"organization_name":"New Org"}}}`
+	req = httptest.NewRequest("PATCH", base, strings.NewReader(patch))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, body = doRequest(t, app, req)
+	requireStatus(t, resp, body, http.StatusOK)
+
+	resp, body = doRequest(t, app, httptest.NewRequest("GET", "/api/admin/v2/auditlog", nil))
+	requireStatus(t, resp, body, http.StatusOK)
+	var log struct {
+		Events []struct {
+			Type       string          `json:"type"`
+			DataBefore json.RawMessage `json:"data_before"`
+			DataAfter  json.RawMessage `json:"data_after"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(body, &log); err != nil {
+		t.Fatalf("parse auditlog: %v", err)
+	}
+	found := false
+	for _, e := range log.Events {
+		if e.Type != "entity_configuration_config_updated" {
+			continue
+		}
+		found = true
+		if !strings.Contains(string(e.DataBefore), "Old Org") {
+			t.Errorf("data_before does not hold the pre-change value: %s", e.DataBefore)
+		}
+		if !strings.Contains(string(e.DataAfter), "New Org") {
+			t.Errorf("data_after does not hold the new value: %s", e.DataAfter)
+		}
+	}
+	if !found {
+		t.Fatal("no entity_configuration_config_updated audit entry")
+	}
 }

@@ -20,15 +20,13 @@ func setupSubordinateMetadataApp(t *testing.T) (*fiber.App, model.Backends) {
 	store := newSubordinateTestStorage(t)
 
 	backends := model.Backends{
-		Subordinates:      store.SubordinateStorage(),
-		SubordinateEvents: store.SubordinateEventsStorage(),
-		KV:                store.KeyValue(),
+		Subordinates: store.SubordinateStorage(),
+		KV:           store.KeyValue(),
 		Transaction: func(fn model.TransactionFunc) error {
 			return fn(
 				&model.Backends{
-					Subordinates:      store.SubordinateStorage(),
-					SubordinateEvents: store.SubordinateEventsStorage(),
-					KV:                store.KeyValue(),
+					Subordinates: store.SubordinateStorage(),
+					KV:           store.KeyValue(),
 				},
 			)
 		},
@@ -170,20 +168,6 @@ func TestPutSubordinateMetadata(t *testing.T) {
 			}
 
 			// Verify Event logging
-			events, _, err := backends.SubordinateEvents.GetBySubordinateID(saved.ID, model.EventQueryOpts{})
-			if err != nil {
-				t.Fatalf("Failed to get events: %v", err)
-			}
-			found := false
-			for _, e := range events {
-				if e.Type == model.EventTypeMetadataUpdated {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("Expected MetadataUpdated event to be logged")
-			}
 		},
 	)
 

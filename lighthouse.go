@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	oidfed "github.com/go-oidfed/lib"
@@ -126,9 +127,23 @@ type LightHouse struct {
 	trustAnchorRepo          *TrustAnchorRepo
 	taJWKSRefresher          *oidfed.TAJWKSRefresher
 	subordinateJWKSRefresher *oidfed.SubordinateJWKSRefresher
-	endpointRegistry         *EndpointRegistry
-	backgroundStops          []func()
-	jtiCleanupStop           func()
+	// endpointsMu guards endpointRegistry, fedMetadata, backgroundStops and
+	// proactiveResolver, which ReloadEndpointsFromDB replaces while requests
+	// are served.
+	endpointsMu      sync.RWMutex
+	endpointRegistry *EndpointRegistry
+	backgroundStops  []func()
+	// proactiveResolver is the resolver built when the resolve endpoint has
+	// proactive resolution enabled; the background entity collector feeds it
+	// via PeriodicEntityCollector.Handler (nil when disabled).
+	proactiveResolver *oidfed.ProactiveResolver
+	jtiCleanupStop    func()
+	// enrollChecker is the entity checker the enroll endpoint is configured
+	// with (nil when none); the admin /enroll-check route reads it lazily.
+	// enrollCheckerMu guards it because AddEnrollEndpoint runs during reloads
+	// while admin requests read it concurrently.
+	enrollCheckerMu sync.RWMutex
+	enrollChecker   EntityChecker
 }
 
 // FiberServerConfig is the fiber.Config that is used to init the http fiber.App
@@ -347,8 +362,9 @@ func buildDynamicFederationEntity(
 				base = make(map[string]any)
 			}
 			// Overlay with lighthouse federation metadata (non-zero fields only due to omitempty)
+			fedMetadata := entity.federationMetadata()
 			var overlay map[string]any
-			if bs, err := json.Marshal(entity.fedMetadata); err == nil {
+			if bs, err := json.Marshal(fedMetadata); err == nil {
 				_ = json.Unmarshal(bs, &overlay)
 			}
 
@@ -369,7 +385,7 @@ func buildDynamicFederationEntity(
 			} else {
 				extraBase = map[string]any{}
 			}
-			mergedFE.Extra = utils.MergeMaps(true, extraBase, entity.fedMetadata.Extra)
+			mergedFE.Extra = utils.MergeMaps(true, extraBase, fedMetadata.Extra)
 			m.FederationEntity = &mergedFE
 			return m, nil
 		},
@@ -455,7 +471,6 @@ func initAdminAPI(
 	if !admin.Enabled {
 		return nil, nil
 	}
-
 	var adminAPIServer *fiber.App
 	if admin.Port > 0 && admin.Port != serverConf.Port {
 		adminAPIServer = fiber.New(FiberServerConfig)
@@ -472,19 +487,21 @@ func initAdminAPI(
 		adminAPIServer = server
 	}
 
-	adminGroup := adminAPIServer.Group("/api/v1/admin")
-
 	if admin.CORS.Enabled && adminAPIServer == server && !serverConf.CORS.Enabled {
-		adminGroup.Use(cors.New(corsConfigFromConf(admin.CORS)))
+		adminAPIServer.Use(
+			[]string{"/api/v1/admin", "/api/admin/v2"},
+			cors.New(corsConfigFromConf(admin.CORS)),
+		)
 		log.Info().Msg("CORS enabled for admin API routes on main server")
 	}
 
 	err := adminapi.Register(
-		adminGroup, entityID, storages,
+		adminAPIServer, entityID, storages,
 		fedEntity,
 		keyManagement,
 		entity,
 		&adminapi.Options{
+			Versions:                   toVersionModes(admin.Versions),
 			UsersEnabled:               admin.UsersEnabled,
 			Port:                       admin.Port,
 			TrustMarkConfigInvalidator: trustMarkConfigProvider,
@@ -493,6 +510,12 @@ func initAdminAPI(
 			Actor: adminapi.ActorConfig{
 				Header: admin.ActorHeader,
 				Source: adminapi.ActorSource(admin.ActorSource),
+			},
+			SessionTTL:                   admin.SessionTTL,
+			StatsDetailedRetentionDays:   admin.StatsDetailedRetentionDays,
+			StatsAggregatedRetentionDays: admin.StatsAggregatedRetentionDays,
+			EnrollChecker: func() adminapi.EnrollChecker {
+				return entity.enrollCheckerSnapshot()
 			},
 		},
 	)
@@ -647,7 +670,9 @@ func (fed *LightHouse) Start() {
 	}
 	if !conf.TLS.Enabled {
 		log.Info().Int("port", conf.Port).Msg("TLS is disabled starting http server")
-		if err := fed.server.Listen(net.JoinHostPort(conf.IPListen, strconv.Itoa(conf.Port)), fiber.ListenConfig{ListenerNetwork: "tcp"}); err != nil {
+		if err := fed.server.Listen(
+			net.JoinHostPort(conf.IPListen, strconv.Itoa(conf.Port)), fiber.ListenConfig{ListenerNetwork: "tcp"},
+		); err != nil {
 			log.Fatal().Err(err).Send()
 		}
 		return
@@ -659,22 +684,30 @@ func (fed *LightHouse) Start() {
 		httpServer.All(
 			"*", func(ctx fiber.Ctx) error {
 				//goland:noinspection HttpUrlsUsage
-				return ctx.Redirect().Status(fiber.StatusPermanentRedirect).To(strings.Replace(ctx.Request().URI().String(), "http://", "https://", 1))
+				return ctx.Redirect().Status(fiber.StatusPermanentRedirect).To(
+					strings.Replace(
+						ctx.Request().URI().String(), "http://", "https://", 1,
+					),
+				)
 			},
 		)
 		log.Info().Msg("TLS and http redirect enabled, starting redirect server on port 80")
 		go func() {
-			if err := httpServer.Listen(net.JoinHostPort(conf.IPListen, "80"), fiber.ListenConfig{ListenerNetwork: "tcp"}); err != nil {
+			if err := httpServer.Listen(
+				net.JoinHostPort(conf.IPListen, "80"), fiber.ListenConfig{ListenerNetwork: "tcp"},
+			); err != nil {
 				log.Fatal().Err(err).Send()
 			}
 		}()
 	}
 	time.Sleep(time.Millisecond) // This is just for a more pretty output with the tls header printed after the http one
 	log.Info().Msg("TLS enabled, starting https server on port 443")
-	if err := fed.server.Listen(net.JoinHostPort(conf.IPListen, "443"), fiber.ListenConfig{
-		CertFile:    conf.TLS.Cert,
-		CertKeyFile: conf.TLS.Key,
-	}); err != nil {
+	if err := fed.server.Listen(
+		net.JoinHostPort(conf.IPListen, "443"), fiber.ListenConfig{
+			CertFile:    conf.TLS.Cert,
+			CertKeyFile: conf.TLS.Key,
+		},
+	); err != nil {
 		log.Fatal().Err(err).Send()
 	}
 }
@@ -682,7 +715,9 @@ func (fed *LightHouse) Start() {
 // Stop gracefully shuts down the LightHouse server and its components.
 func (fed *LightHouse) Stop() error {
 	// Stop background services
+	fed.endpointsMu.Lock()
 	fed.stopBackgroundServices()
+	fed.endpointsMu.Unlock()
 
 	// Stop TA JWKS refresher if running
 	if fed.taJWKSRefresher != nil {
@@ -783,7 +818,7 @@ func (fed *LightHouse) CreateSubordinateStatement(subordinate *model.ExtendedSub
 		Subject:            subordinate.EntityID,
 		IssuedAt:           unixtime.Unixtime{Time: now},
 		ExpiresAt:          exp,
-		SourceEndpoint:     fed.fedMetadata.FederationFetchEndpoint,
+		SourceEndpoint:     fed.federationMetadata().FederationFetchEndpoint,
 		JWKS:               filteredJWKS,
 		Metadata:           subordinate.Metadata,
 		MetadataPolicy:     subordinate.MetadataPolicy,
@@ -860,6 +895,10 @@ func filterUsedOperators(
 type AdminAPIOptions struct {
 	Enabled      bool
 	UsersEnabled bool
+	// Versions selects which admin API versions are mounted: any subset of
+	// "v1" and "v2"; empty (default) mounts both. v1 keeps the legacy
+	// subordinate event history; v2 uses the admin audit log and GET /info.
+	Versions []string
 	// Port: 0 mounts on main server under /api/v1/admin; >0 starts a separate server on this port
 	Port int
 	// ActorHeader is the HTTP header name to extract the actor from for event history.
@@ -876,6 +915,28 @@ type AdminAPIOptions struct {
 	// JWKS-sync hooks after authority-hint mutations so changes take effect at
 	// runtime without a restart.
 	JWKSUpdateHookApplier func() error
+	// SessionTTL is the lifetime of a session token issued by POST /login.
+	// Zero uses the default (8 hours).
+	SessionTTL time.Duration
+	// StatsDetailedRetentionDays / StatsAggregatedRetentionDays are exposed to
+	// clients via GET /stats/retention. Zero uses the defaults (90/365).
+	StatsDetailedRetentionDays   int
+	StatsAggregatedRetentionDays int
+}
+
+// toVersionModes converts a list of admin API version names (each "v1" or
+// "v2") into the adminapi.VersionMode values used for registration.
+func toVersionModes(vs []string) []adminapi.VersionMode {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make([]adminapi.VersionMode, 0, len(vs))
+	for _, v := range vs {
+		if v != "" {
+			out = append(out, adminapi.VersionMode(v))
+		}
+	}
+	return out
 }
 
 // corsConfigFromConf converts a CORSConf to a Fiber CORS middleware configuration.

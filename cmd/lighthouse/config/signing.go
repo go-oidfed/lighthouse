@@ -15,6 +15,7 @@ import (
 //   - LH_SIGNING_KMS: Key management system ("filesystem", "pkcs11", or "db")
 //   - LH_SIGNING_PK_BACKEND: Public key storage backend ("filesystem" or "db")
 //   - LH_SIGNING_AUTO_GENERATE_KEYS: Auto-generate keys if missing
+//   - LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT: Temporary legacy composite signature verification (bool)
 //   - LH_SIGNING_FILESYSTEM_KEY_FILE: Path to single key file
 //   - LH_SIGNING_FILESYSTEM_KEY_DIR: Directory for key files
 //   - LH_SIGNING_PKCS11_STORAGE_DIR: PKCS#11 storage directory

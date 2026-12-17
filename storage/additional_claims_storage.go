@@ -42,8 +42,9 @@ func (s *AdditionalClaimsStorage) Set(items []model.AddAdditionalClaim) (
 	}
 	err := s.db.Transaction(
 		func(tx *gorm.DB) error {
-			// delete all
-			if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.EntityConfigurationAdditionalClaim{}).Error; err != nil {
+			// delete all (hard delete so the claim unique index is freed for
+			// re-insertion; soft-deleted tombstones would collide on re-set)
+			if err := tx.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.EntityConfigurationAdditionalClaim{}).Error; err != nil {
 				return errors.Wrap(err, "additional_claims: purge failed")
 			}
 			// insert new

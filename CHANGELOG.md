@@ -1,3 +1,152 @@
+## LightHouse 0.30.0
+
+### Features
+
+- **Admin API v2 (`/api/admin/v2`) alongside v1 (`/api/v1/admin`).** The
+  v2 admin API implements the draft-kodden-oidfed-admin v2 contract
+  (`api/adminapi/openapi-v2.yaml`, served at `/api/admin/v2/docs`):
+  - `GET /api/admin/v2/info` capability discovery with per-feature states.
+  - Merge-patch (RFC 7386) PATCH on trust anchors, trust mark
+    owners/issuers/types/subjects, federation endpoints, constraints,
+    metadata policies and subordinate metadata; `expected_status`
+    compare-and-swap on subordinate and trust mark subject status changes.
+  - Aggregate config resources: `GET/PUT/PATCH/DELETE
+    /api/admin/v2/entity-configuration/config` and
+    `/api/admin/v2/subordinates/config` (translation layers over the
+    existing per-piece storage).
+  - Extended subordinate PUT/PATCH: `ReplaceSubordinate`/`UpdateSubordinate`
+    accept `additional_claims`, `crit`, `jwks`, `metadata`, `metadata_policy`
+    and `constraints` (v1 keeps its flat fields).
+  - `GET /api/admin/v2/trust-marks/instances`: list issued trust marks with
+    query-time derived `state`, type/subject/state filters and pagination.
+  - `POST /api/admin/v2/subordinates/{subordinateID}/enroll-check`: preview
+    the enroll entity checker's decision (no body; server-side EC fetch with
+    a 20s bound; 503 `enroll_check_busy` under load).
+- **Admin audit log (v2).** `GET /api/admin/v2/auditlog` records every
+  mutation with actor, outcome, `X-Audit-Message` and `data_before`/`data_after`
+  snapshots. The admin API surfaces are version-selectable via the
+  `admin.versions` config list (`v1`, `v2`, both — the default).
+- **Level-capped audit-log reads (v2).** `GET /api/admin/v2/auditlog` now
+  shows a capped viewer only entries whose resource's privilege group it holds
+  (page contents and `pagination.total` included); legacy full admins are
+  unchanged. Each entry records its privilege group at capture time via the new
+  internal `admin_events.privilege_group` column
+  (`MIGRATION_auditlog_privilege_group.sql`); ungated entries (`/login`,
+  `/logout`) and pre-existing rows are full-admin-only, and a principal
+  holding no operational group (e.g. only `auditlog:ro`) sees an empty log.
+- **v1 keeps its legacy subordinate history.** `GET
+  /api/v1/admin/subordinates/{id}/history` and the subordinate event system
+  are retained on v1; audit logging and the new aggregate/feature routes
+  (`/…/config`, `/trust-marks/instances`, `/enroll-check`) are v2-only.
+- **Stats API server-side filters.** `GET /stats/summary`, `/stats/top/*`,
+  `/stats/timeseries` and `/stats/latency` accept `status`, `client_ip`,
+  `user_agent`, `param_key` and `param_value` query parameters and narrow the
+  per-request-log queries accordingly (exact matching; the user agent matches
+  via its FNV-1a index, query parameters inside the captured JSON). Filtering
+  only applies within the detailed-log retention window — the daily rollup
+  endpoint (`/stats/daily`) is unchanged. Retention periods remain exposed via
+  `GET /stats/retention`.
+- **Proactive resolve responses are stored in the lighthouse DB.** Precomputed
+  resolve responses (unsigned JSON and/or signed JWT) now live in the
+  `resolve_responses` table (created automatically by `AutoMigrate`) instead
+  of a filesystem directory, so multi-replica deployments share one cache
+  without a mounted volume. The `response_storage_dir` proactive-resolver
+  config key is removed (existing values are ignored). The background entity
+  collector now feeds the proactive resolver, so the cache is actually
+  populated for deployments that enable proactive resolution; use
+  `response_storage_store_json`/`response_storage_store_jwt` on the resolve
+  endpoint plus an entity collection endpoint with `interval_seconds > 0`.
+  Enabling the resolver without a periodic entity collection (no collection
+  endpoint, or `interval_seconds: 0`) logs a start-up warning — the cache
+  stays empty and requests fall back to live resolution.
+
+### Bugfixes
+
+- **Audit-log snapshots no longer expose GORM-managed timestamps, and
+  no-op mutations are not recorded.** `data_before`/`data_after` on
+  `GET /api/admin/v2/auditlog` omit `created_at`/`updated_at` (at any nesting
+  depth), and a mutation whose before/after snapshots are identical (an
+  effective no-op — a PATCH/PUT that writes the same state, where GORM only
+  bumped `updated_at`) produces no audit entry at all. Creates, deletes, and
+  genuine changes are still logged.
+- **Trust mark types with no linked issuers are now published as issuable by
+  all entities.** The Entity Configuration's `trust_mark_issuers` now emits
+  `"*"` for a type that has no authorized issuers (previously the type was
+  omitted entirely, silently restricting issuance). Types with explicit
+  issuers still list their entity IDs.
+- **Trust mark owner creation now requires a JWKS.** Creating an owner
+  through the admin API (`POST /trust-marks/owners`, v1
+  `POST /trust-mark-types/{id}/owner`, or an inline `trust_mark_owner` on
+  type create/update) without a JWKS is rejected with a 400 — matching the
+  OpenAPI `required` lists. Previously it silently created a jwks-less owner
+  (which a `jwks_id = 0` insert had misreported as 409 "owner already
+  exists" on SQLite). The `owner_id` link branch of the v1 type-scoped route
+  still works without a JWKS, and `lhsetup`/config migration are unaffected
+  (they write storage directly).
+- **Admin token and user grants are capped to the grantor's own privileges.**
+  In the v2 admin API, a principal may no longer create a service token
+  (`POST /api/admin/v2/tokens/`) or a user (`POST /api/admin/v2/users/`,
+  `PUT /api/admin/v2/users/:username`) with privileges it does not itself
+  hold — such requests are refused with 403, and an omitted/blank grant list
+  on a capped creator now inherits the creator's grants instead of silently
+  meaning full admin. Token reads are scoped in step: a caller without a
+  `users` grant sees only its own tokens, a caller with a `users` grant sees
+  tokens capped to its own level, and user reads are level-capped the same
+  way. Full admins (no explicit grants) keep the legacy behavior unchanged.
+
+### Breaking Changes
+
+- **Composite (PQC-hybrid) signatures now follow**
+  `draft-ietf-jose-pq-composite-sigs-07` / RFC 10073, and `ML-DSA-65-Ed25519`
+  and `ML-DSA-87-Ed448` are no longer supported. Signatures produced by older
+  releases no longer verify by default, and new signatures do not verify under
+  older library versions; re-sign issued artifacts while older tokens remain in
+  circulation. Existing composite private keys still load and are written in
+  the draft-07 format on the next export. `ML-DSA-65-ES384` was added.
+- **Composite private keys stored in the legacy encoding are migrated
+  automatically.** The legacy raw-scalar ECDSA key encoding is rewritten to the
+  draft-07 encoding on first load from the filesystem or database KMS,
+  including a single `filesystem.key_file`. No manual key migration is
+  required.
+
+### Deprecated
+
+- **Temporary legacy composite signature verification.** The new
+  `signing.legacy_composite_wire_format` option
+  (`LH_SIGNING_LEGACY_COMPOSITE_WIRE_FORMAT`, default `false`) also verifies
+  composite-signed tokens produced before the draft-07 wire-format change. It
+  affects verification only; signing always uses the current format. This
+  option will be removed in a future release; see `docs/migration/0.30.md`.
+
+- **The v1 admin API** (`/api/v1/admin`) is deprecated and will be removed in
+  a future release; configure `admin.versions: ["v2"]` and use v2. Migrate
+  existing subordinate history into the audit log with
+  `lhmigrate subordinate-events` (see `docs/migration/0.30.md`).
+
+### Internal
+
+- **Admin API writes are transactional across stores.** Every multi-store
+  write path now runs in a single DB transaction: trust mark subject delete /
+  status change (revoke + delete/save), trust mark type/owner/issuer relation
+  replacements, federation endpoint auth trust anchor replaces, and the
+  `/subordinates/config` aggregate (all four KV pieces in one transaction, so
+  a partial failure can no longer leave a mixed configuration).
+- **Storage fixes.** Full-replacement `Set` on the entity configuration and
+  per-subordinate additional claims now purges tombstones with a hard delete,
+  so re-setting the same claim names no longer collides with the unique
+  index left by soft-deleted rows.
+- **Issued trust mark instances list** backed by
+  `IssuedTrustMarkInstanceStore.List` (query-time state derivation, no stored
+  state column).
+- Dependency bumps:
+  - `github.com/go-oidfed/lib` 0.15.0 -> 0.16.0
+  - `github.com/lestrrat-go/jwx/v4` 4.7.0 -> 4.7.2
+  - `github.com/jwx-go/compsig/v4` 4.0.6 -> 4.1.0
+  - `github.com/lestrrat-go/dsig` 1.4.0 -> 1.5.0
+  - `github.com/coreos/go-oidc/v3` 3.21.0 -> 3.22.0
+  - `github.com/go-jose/go-jose/v4` 4.1.7 -> 4.1.8
+  - `github.com/lithammer/fuzzysearch` 1.1.8 -> 1.1.9
+
 ## LightHouse 0.24.1
 
 ### Bugfixes

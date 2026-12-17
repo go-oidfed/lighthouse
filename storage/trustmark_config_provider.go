@@ -92,6 +92,16 @@ func (p *TrustMarkConfigProvider) Invalidate() {
 	p.loaded = false
 }
 
+// TrustMarkEndpoint returns the configured trust mark endpoint URL.
+func (p *TrustMarkConfigProvider) TrustMarkEndpoint() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.trustMarkEndpoint
+}
+
 // SetTrustMarkEndpoint updates the trust mark endpoint URL.
 // This is called when the trust mark endpoint is configured after provider creation.
 func (p *TrustMarkConfigProvider) SetTrustMarkEndpoint(endpoint string) {
