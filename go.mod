@@ -1,9 +1,9 @@
 module github.com/go-oidfed/lighthouse
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/TwiN/gocache/v2 v2.4.0
+	github.com/TwiN/gocache/v2 v2.4.2
 	github.com/adam-hanna/arrayOperations v1.0.1
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/fatih/structs v1.1.0
